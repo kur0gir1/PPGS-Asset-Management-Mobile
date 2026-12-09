@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -9,6 +12,18 @@ import '../../../core/widgets/app_toast.dart';
 import '../view_models/scanner_view_model.dart';
 import 'room_inventory_sheet.dart';
 import 'scanned_asset_sheet.dart';
+
+bool shouldScannerCameraRun({
+  required String currentPath,
+  required bool isRoomDeepLink,
+  required bool appResumed,
+  required bool modalOpen,
+}) {
+  if (!appResumed || modalOpen) return false;
+  return isRoomDeepLink
+      ? currentPath.startsWith('/room/')
+      : currentPath == '/scanner';
+}
 
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({
@@ -22,15 +37,21 @@ class ScannerScreen extends StatefulWidget {
   State<ScannerScreen> createState() => _ScannerScreenState();
 }
 
-class _ScannerScreenState extends State<ScannerScreen> {
+class _ScannerScreenState extends State<ScannerScreen>
+    with WidgetsBindingObserver {
   ScannerViewModel? _vm;
   late final MobileScannerController _scannerController;
+  GoRouter? _router;
   bool _modalOpen = false;
+  bool _appResumed = true;
+  bool _cameraRunning = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scannerController = MobileScannerController(
+      autoStart: false,
       formats: const [
         BarcodeFormat.qrCode,
         BarcodeFormat.code128,
@@ -45,6 +66,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final router = GoRouter.of(context);
+    if (!identical(_router, router)) {
+      _router?.routerDelegate.removeListener(_onRouteChanged);
+      _router = router;
+      _router!.routerDelegate.addListener(_onRouteChanged);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncCameraState());
+    }
     if (_vm == null) {
       final services = AppScope.of(context);
       _vm = ScannerViewModel(
@@ -73,8 +101,42 @@ class _ScannerScreenState extends State<ScannerScreen> {
     }
   }
 
+  void _onRouteChanged() {
+    unawaited(_syncCameraState());
+  }
+
+  Future<void> _syncCameraState() async {
+    if (!mounted || _router == null) return;
+    final currentPath = _router!.routerDelegate.currentConfiguration.uri.path;
+    final shouldRun = shouldScannerCameraRun(
+      currentPath: currentPath,
+      isRoomDeepLink: widget.initialRoomId != null,
+      appResumed: _appResumed,
+      modalOpen: _modalOpen,
+    );
+    if (shouldRun == _cameraRunning) return;
+    _cameraRunning = shouldRun;
+    try {
+      if (shouldRun) {
+        await _scannerController.start();
+      } else {
+        await _scannerController.stop();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appResumed = state == AppLifecycleState.resumed;
+    unawaited(_syncCameraState());
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _router?.routerDelegate.removeListener(_onRouteChanged);
+    _cameraRunning = false;
+    unawaited(_scannerController.stop());
     _scannerController.dispose();
     _vm?.dispose();
     super.dispose();
@@ -113,6 +175,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   Future<void> _openResultModal() async {
     if (_modalOpen) return;
     _modalOpen = true;
+    unawaited(_syncCameraState());
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -207,6 +270,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
     );
     _modalOpen = false;
     _vm?.resetScan();
+    unawaited(_syncCameraState());
   }
 
   Future<void> _handleSaveStatus(Asset asset, String newStatus) async {
@@ -265,6 +329,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
         children: [
           MobileScanner(
             controller: _scannerController,
+            useAppLifecycleState: false,
             onDetect: _onDetect,
             errorBuilder: (context, error) {
               return _CameraErrorFallback(

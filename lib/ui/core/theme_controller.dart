@@ -27,18 +27,23 @@ class ThemeController extends ChangeNotifier {
     }
   }
 
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    notifyListeners();
+    final serialized = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    try {
+      await _storage.write(_storageKey, serialized);
+    } catch (_) {}
+  }
+
   Future<void> toggle(Brightness currentPlatformBrightness) async {
     final isCurrentlyDark = _themeMode == ThemeMode.dark ||
         (_themeMode == ThemeMode.system &&
             currentPlatformBrightness == Brightness.dark);
-    final next = isCurrentlyDark ? ThemeMode.light : ThemeMode.dark;
-    _themeMode = next;
-    notifyListeners();
-    try {
-      await _storage.write(
-        _storageKey,
-        next == ThemeMode.dark ? 'dark' : 'light',
-      );
-    } catch (_) {}
+    await setThemeMode(isCurrentlyDark ? ThemeMode.light : ThemeMode.dark);
   }
 }

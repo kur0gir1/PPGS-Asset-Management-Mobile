@@ -5,13 +5,9 @@ import '../../../../core/constants/roles.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/models/asset.dart';
 import '../../../core/app_scope.dart';
-import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/institutional_header_card.dart';
-import '../../../core/widgets/logout_confirm_dialog.dart';
+import '../../../core/widgets/settings_button.dart';
 import '../../../core/widgets/status_badge.dart';
-import '../../../core/widgets/sync_status_pill.dart';
-import '../../../core/widgets/theme_toggle_button.dart';
-import '../../../core/widgets/update_banner.dart';
 import '../view_models/home_view_model.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -52,19 +48,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _handleLogout() async {
-    final confirmed = await showLogoutConfirmDialog(context);
-    if (!confirmed || !mounted) return;
-    await AppScope.of(context).authViewModel.logout();
-    if (!mounted) return;
-    AppToast.show(
-      context,
-      type: AppToastType.logout,
-      title: 'Logged out',
-      message: 'You have been safely logged out.',
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final services = AppScope.of(context);
@@ -78,7 +61,6 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListenableBuilder(
           listenable: vm,
           builder: (context, _) {
-            final isOnline = vm.syncStatus?.isOnline;
             final overviewCards = [
               (
                 label: 'Total Assets',
@@ -166,48 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      SyncStatusPill(
-                        fallbackOnline: isOnline,
-                        onSyncCompleted: () {
-                          final current = AppScope.of(context).authViewModel.user;
-                          if (current != null) _vm?.load(current);
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      const ThemeToggleButton(),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _handleLogout,
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: semantic.danger.background,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: semantic.danger.border),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.logout_rounded,
-                                size: 16,
-                                color: semantic.danger.foreground,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Logout',
-                                style: TextStyle(
-                                  color: semantic.danger.foreground,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+                      const SettingsButton(),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -217,9 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     subtitle:
                         'Real-time institutional asset tracking and status summary',
                   ),
-                  const SizedBox(height: 12),
-                  const UpdateBanner(),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 16),
 
                   // Hero Scan Button
                   Material(
@@ -467,8 +406,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       );
                     }),
-                  const SizedBox(height: 12),
-                  const CheckUpdatesFooterButton(),
                 ],
               ),
             );

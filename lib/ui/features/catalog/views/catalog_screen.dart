@@ -6,6 +6,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../data/models/asset.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/institutional_header_card.dart';
+import '../../../core/widgets/settings_button.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../view_models/catalog_view_model.dart';
 
@@ -72,6 +73,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  user != null
+                                      ? '${formatRoleLabel(user.role).toUpperCase()} — ${user.username}'
+                                      : 'PPGS ASSET MOBILE',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: semantic.foreground,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const SettingsButton(),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
                           const InstitutionalHeaderCard(
                             title: 'Asset Category',
                             subtitle:

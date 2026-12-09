@@ -12,6 +12,7 @@ import '../ui/features/home/views/home_screen.dart';
 import '../ui/features/repair/views/qr_lookup_scanner_page.dart';
 import '../ui/features/repair/views/repair_request_screen.dart';
 import '../ui/features/scanner/views/scanner_screen.dart';
+import '../ui/features/settings/views/settings_screen.dart';
 
 GoRouter createAppRouter(AuthViewModel authViewModel) {
   return GoRouter(
@@ -48,7 +49,7 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
       }
 
       if (isTeacherRole(role)) {
-        if (loc != '/repair' && loc != '/repair/scan') {
+        if (loc != '/repair' && loc != '/repair/scan' && loc != '/settings') {
           return '/repair';
         }
       }
@@ -128,6 +129,10 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
       GoRoute(
         path: '/repair/scan',
         builder: (context, state) => const QrLookupScannerPage(),
+      ),
+      GoRoute(
+        path: '/settings',
+        builder: (context, state) => const SettingsScreen(),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

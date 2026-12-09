@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -12,14 +14,18 @@ class QrLookupScannerPage extends StatefulWidget {
   State<QrLookupScannerPage> createState() => _QrLookupScannerPageState();
 }
 
-class _QrLookupScannerPageState extends State<QrLookupScannerPage> {
+class _QrLookupScannerPageState extends State<QrLookupScannerPage>
+    with WidgetsBindingObserver {
   late final MobileScannerController _controller;
   bool _captured = false;
+  bool _cameraRunning = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller = MobileScannerController(
+      autoStart: false,
       formats: const [
         BarcodeFormat.qrCode,
         BarcodeFormat.code128,
@@ -27,10 +33,33 @@ class _QrLookupScannerPageState extends State<QrLookupScannerPage> {
         BarcodeFormat.ean13,
       ],
     );
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_setCameraActive(true)),
+    );
+  }
+
+  Future<void> _setCameraActive(bool active) async {
+    if (!mounted || active == _cameraRunning) return;
+    _cameraRunning = active;
+    try {
+      if (active) {
+        await _controller.start();
+      } else {
+        await _controller.stop();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    unawaited(_setCameraActive(state == AppLifecycleState.resumed && !_captured));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _cameraRunning = false;
+    unawaited(_controller.stop());
     _controller.dispose();
     super.dispose();
   }
@@ -41,6 +70,7 @@ class _QrLookupScannerPageState extends State<QrLookupScannerPage> {
       final raw = barcode.rawValue?.trim();
       if (raw != null && raw.isNotEmpty) {
         _captured = true;
+        unawaited(_setCameraActive(false));
         context.pop(raw);
         return;
       }
@@ -75,6 +105,7 @@ class _QrLookupScannerPageState extends State<QrLookupScannerPage> {
         children: [
           MobileScanner(
             controller: _controller,
+            useAppLifecycleState: false,
             onDetect: _onDetect,
             errorBuilder: (context, error) => Center(
               child: Padding(

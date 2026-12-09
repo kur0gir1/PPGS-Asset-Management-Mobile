@@ -11,10 +11,7 @@ import '../../../../data/repositories/repair_repository.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/detail_row.dart';
-import '../../../core/widgets/logout_confirm_dialog.dart';
-import '../../../core/widgets/sync_status_pill.dart';
-import '../../../core/widgets/theme_toggle_button.dart';
-import '../../../core/widgets/update_banner.dart';
+import '../../../core/widgets/settings_button.dart';
 import '../view_models/repair_request_view_model.dart';
 
 class RepairRequestScreen extends StatefulWidget {
@@ -64,19 +61,6 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
     if (_messageController.text != vm.message) {
       _messageController.text = vm.message;
     }
-  }
-
-  Future<void> _handleLogout() async {
-    final confirmed = await showLogoutConfirmDialog(context);
-    if (!confirmed || !mounted) return;
-    await AppScope.of(context).authViewModel.logout();
-    if (!mounted) return;
-    AppToast.show(
-      context,
-      type: AppToastType.logout,
-      title: 'Logged out',
-      message: 'You have been safely logged out.',
-    );
   }
 
   Future<void> _scanQrForLookup() async {
@@ -285,18 +269,15 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                     Container(
                       width: 38,
                       height: 38,
+                      padding: const EdgeInsets.all(5),
                       decoration: BoxDecoration(
-                        color: semantic.primary,
+                        color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: semantic.divider),
                       ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        'P',
-                        style: TextStyle(
-                          color: semantic.onPrimary,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                        ),
+                      child: Image.asset(
+                        'assets/images/mobile-logo.png',
+                        fit: BoxFit.contain,
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -323,32 +304,7 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                         ],
                       ),
                     ),
-                    SyncStatusPill(
-                      onSyncCompleted: () {
-                        if (user != null) vm.loadReferenceData(user);
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    const ThemeToggleButton(),
-                    const SizedBox(width: 8),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: _handleLogout,
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: semantic.danger.background,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: semantic.danger.border),
-                        ),
-                        child: Icon(
-                          Icons.logout_rounded,
-                          size: 18,
-                          color: semantic.danger.foreground,
-                        ),
-                      ),
-                    ),
+                    const SettingsButton(),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -399,9 +355,7 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                     height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 12),
-                const UpdateBanner(),
-                const SizedBox(height: 6),
+                const SizedBox(height: 18),
 
                 // Wizard Card
                 Container(
@@ -892,8 +846,6 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
-                const CheckUpdatesFooterButton(),
                 ],
               ),
             );

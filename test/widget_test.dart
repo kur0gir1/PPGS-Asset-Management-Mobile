@@ -22,6 +22,7 @@ import 'package:ppgs_asset_management_mobile/data/services/update_service.dart';
 import 'package:ppgs_asset_management_mobile/ui/core/app_scope.dart';
 import 'package:ppgs_asset_management_mobile/ui/core/theme_controller.dart';
 import 'package:ppgs_asset_management_mobile/ui/features/auth/view_models/auth_view_model.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/scanner/views/scanner_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _InMemoryStorage implements KeyValueStorage {
@@ -324,6 +325,150 @@ void main() {
       expect(find.text('Verify & Submit'), findsOneWidget);
       expect(find.text('Submit request'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  test('shouldScannerCameraRun runs camera only when actively on scanner', () {
+    expect(
+      shouldScannerCameraRun(
+        currentPath: '/scanner',
+        isRoomDeepLink: false,
+        appResumed: true,
+        modalOpen: false,
+      ),
+      isTrue,
+    );
+    expect(
+      shouldScannerCameraRun(
+        currentPath: '/room/42',
+        isRoomDeepLink: true,
+        appResumed: true,
+        modalOpen: false,
+      ),
+      isTrue,
+    );
+
+    for (final path in [
+      '/home',
+      '/catalog',
+      '/repair',
+      '/settings',
+      '/asset/10',
+    ]) {
+      expect(
+        shouldScannerCameraRun(
+          currentPath: path,
+          isRoomDeepLink: false,
+          appResumed: true,
+          modalOpen: false,
+        ),
+        isFalse,
+      );
+    }
+
+    expect(
+      shouldScannerCameraRun(
+        currentPath: '/scanner',
+        isRoomDeepLink: false,
+        appResumed: false,
+        modalOpen: false,
+      ),
+      isFalse,
+    );
+    expect(
+      shouldScannerCameraRun(
+        currentPath: '/scanner',
+        isRoomDeepLink: false,
+        appResumed: true,
+        modalOpen: true,
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets(
+      'Home Settings button opens Settings with Appearance, Sync, Updates, and Logout',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 1,
+          username: 'admin1',
+          firstName: 'Admin',
+          lastName: 'User',
+          role: 'admin',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.textContaining('Check for updates'), findsNothing);
+
+      await tester.tap(find.byTooltip('Settings'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+      expect(find.text('Offline Backup & Sync'), findsOneWidget);
+      expect(find.text('App Updates'), findsOneWidget);
+      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Logout'), findsOneWidget);
+
+      await tester.tap(find.text('Dark'));
+      await _settleWithRealIsolates(tester);
+      expect(harness.services.themeController.themeMode, ThemeMode.dark);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets(
+      'Repair hides updates without moved text and allows opening Settings',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 3,
+          username: 'teacher1',
+          firstName: 'Maria',
+          lastName: 'Santos',
+          role: 'teacher',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.textContaining('Check for updates'), findsNothing);
+      expect(find.textContaining('moved'), findsNothing);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Settings'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Check for updates'), findsOneWidget);
+      expect(find.text('Logout'), findsOneWidget);
     } finally {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
