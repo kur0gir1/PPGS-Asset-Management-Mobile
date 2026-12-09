@@ -1,0 +1,337 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ppgs_asset_management_mobile/app.dart';
+import 'package:ppgs_asset_management_mobile/core/config/app_config.dart';
+import 'package:ppgs_asset_management_mobile/data/local/offline_database.dart';
+import 'package:ppgs_asset_management_mobile/data/models/user_profile.dart';
+import 'package:ppgs_asset_management_mobile/data/repositories/asset_repository.dart';
+import 'package:ppgs_asset_management_mobile/data/repositories/auth_repository.dart';
+import 'package:ppgs_asset_management_mobile/data/repositories/repair_repository.dart';
+import 'package:ppgs_asset_management_mobile/data/services/api_client.dart';
+import 'package:ppgs_asset_management_mobile/data/services/pdf_report_service.dart';
+import 'package:ppgs_asset_management_mobile/data/services/secure_storage_service.dart';
+import 'package:ppgs_asset_management_mobile/data/services/supabase_rpc_service.dart';
+import 'package:ppgs_asset_management_mobile/data/services/sync_service.dart';
+import 'package:ppgs_asset_management_mobile/data/services/update_service.dart';
+import 'package:ppgs_asset_management_mobile/ui/core/app_scope.dart';
+import 'package:ppgs_asset_management_mobile/ui/core/theme_controller.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/auth/view_models/auth_view_model.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _InMemoryStorage implements KeyValueStorage {
+  final Map<String, String> _data = {};
+
+  @override
+  Future<void> delete(String key) async => _data.remove(key);
+
+  @override
+  Future<String?> read(String key) async => _data[key];
+
+  @override
+  Future<void> write(String key, String value) async => _data[key] = value;
+}
+
+Future<
+    ({
+      AppServices services,
+      OfflineDatabase db,
+      StreamController<List<ConnectivityResult>> conn,
+    })> _buildTestServices({UserProfile? signedInUser}) async {
+  final storage = _InMemoryStorage();
+  if (signedInUser != null) {
+    await storage.write(ApiClient.tokenStorageKey, 'test-jwt');
+    await storage.write(
+      ApiClient.userStorageKey,
+      jsonEncode(signedInUser.toJson()),
+    );
+  }
+
+  const config = AppConfig(
+    apiOrigin: 'https://ppgs-assetory.vercel.app',
+    supabaseUrl: 'https://example.supabase.co',
+    supabasePublishableKey: 'sb_publishable_test',
+  );
+
+  final offlineDb = await OfflineDatabase.open(
+    factory: databaseFactoryFfi,
+    dbPath: inMemoryDatabasePath,
+  );
+
+  final mockClient = MockClient((request) async {
+    if (request.url.path == '/api/asset') {
+      return http.Response(
+        jsonEncode([
+          {
+            'id': 1,
+            'asset_code': 'IT-0001',
+            'name': 'Desktop PC',
+            'status': 'in_use',
+            'room_id': 10,
+            'room_name': 'Lab 1',
+            'category_name': 'IT Equipment',
+            'quantity': 1,
+          },
+        ]),
+        200,
+      );
+    }
+    if (request.url.path == '/api/room') {
+      return http.Response(
+        jsonEncode([
+          {'id': 10, 'room_name': 'Lab 1', 'building_name': 'Main'},
+        ]),
+        200,
+      );
+    }
+    if (request.url.path == '/api/category') {
+      return http.Response(
+        jsonEncode([
+          {'id': 1, 'name': 'IT Equipment'},
+        ]),
+        200,
+      );
+    }
+    if (request.url.path == '/api/sync/status') {
+      return http.Response(
+        jsonEncode({'isOnline': true, 'mode': 'online'}),
+        200,
+      );
+    }
+    return http.Response('{}', 200);
+  });
+
+  final apiClient = ApiClient(
+    config: config,
+    storage: storage,
+    httpClient: mockClient,
+  );
+  final supabaseRpc = SupabaseRpcService(config: config, httpClient: mockClient);
+  final authRepo = AuthRepository(
+    apiClient: apiClient,
+    supabaseRpc: supabaseRpc,
+    storage: storage,
+    offlineDb: offlineDb,
+  );
+  final assetRepo = AssetRepository(apiClient: apiClient, offlineDb: offlineDb);
+  final repairRepo = RepairRepository(
+    apiClient: apiClient,
+    assetRepository: assetRepo,
+    offlineDb: offlineDb,
+  );
+  final conn = StreamController<List<ConnectivityResult>>.broadcast();
+  final syncService = SyncService(
+    offlineDb: offlineDb,
+    assetRepository: assetRepo,
+    repairRepository: repairRepo,
+    connectivityStream: conn.stream,
+  );
+  final updateService = UpdateService(
+    config: config,
+    httpClient: mockClient,
+    getCurrentVersion: () async => '1.0.0',
+  );
+  final authVm = AuthViewModel(authRepository: authRepo, apiClient: apiClient);
+  await authVm.bootstrap();
+  final themeController = ThemeController(storage: storage);
+
+  return (
+    services: AppServices(
+      authViewModel: authVm,
+      assetRepository: assetRepo,
+      repairRepository: repairRepo,
+      pdfReportService: const PdfReportService(),
+      syncService: syncService,
+      updateService: updateService,
+      themeController: themeController,
+    ),
+    db: offlineDb,
+    conn: conn,
+  );
+}
+
+Future<void> _setMobileViewport(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(430, 932);
+  tester.view.devicePixelRatio = 1.0;
+}
+
+Future<void> _settleWithRealIsolates(WidgetTester tester) async {
+  await tester.pump();
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+  await tester.pump();
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+void main() {
+  sqfliteFfiInit();
+
+  testWidgets('Login screen toggles to Create Account and handles Office labels',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(() => _buildTestServices()))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Welcome Back'), findsOneWidget);
+      expect(find.text('Sign In'), findsOneWidget);
+
+      final toggleFinder = find.text('New to PPGS? Create an account');
+      await tester.ensureVisible(toggleFinder);
+      await tester.tap(toggleFinder);
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Create Account'), findsWidgets);
+      expect(find.text('First name'), findsOneWidget);
+
+      final officeFinder = find.text('Office');
+      await tester.ensureVisible(officeFinder);
+      await tester.tap(officeFinder);
+      await _settleWithRealIsolates(tester);
+      expect(find.text('Office name'), findsOneWidget);
+      expect(find.text('Contact person (Optional)'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Admin sees 4 tabs including Repair', (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 1,
+          username: 'admin1',
+          firstName: 'Admin',
+          lastName: 'User',
+          role: 'admin',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Dashboard Overview'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Scanner'), findsOneWidget);
+      expect(find.text('Category'), findsOneWidget);
+      expect(find.text('Repair'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Student Assistant sees 3 view-only tabs (no Repair tab)',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 2,
+          username: 'sa1',
+          firstName: 'SA',
+          lastName: 'User',
+          role: 'student_assistant',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Scanner'), findsOneWidget);
+      expect(find.text('Category'), findsOneWidget);
+      expect(find.text('Repair'), findsNothing);
+      expect(find.text('Edit Status'), findsNothing);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Teacher routes directly to Repair 3-step wizard and validates Step 2',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 3,
+          username: 'teacher1',
+          firstName: 'Maria',
+          lastName: 'Santos',
+          role: 'teacher',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Submit a repair request'), findsOneWidget);
+      expect(find.text('Asset & Location'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Next step'));
+      await tester.pump();
+      await tester.tap(find.text('Next step'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Issue Details'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Next step'));
+      await tester.pump();
+      await tester.tap(find.text('Next step'));
+      await _settleWithRealIsolates(tester);
+      expect(
+        find.text('Please enter an issue description before continuing.'),
+        findsWidgets,
+      );
+      expect(find.text('Verify & Submit'), findsNothing);
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'Projector lamp flickers intermittently',
+      );
+      await tester.ensureVisible(find.text('Next step'));
+      await tester.pump();
+      await tester.tap(find.text('Next step'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Verify & Submit'), findsOneWidget);
+      expect(find.text('Submit request'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+}

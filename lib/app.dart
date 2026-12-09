@@ -1,0 +1,94 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:go_router/go_router.dart';
+
+import 'core/theme/app_theme.dart';
+import 'routing/app_router.dart';
+import 'ui/core/app_scope.dart';
+import 'ui/core/widgets/app_toast.dart';
+
+class PpgsAssetApp extends StatefulWidget {
+  const PpgsAssetApp({
+    super.key,
+    required this.services,
+  });
+
+  final AppServices services;
+
+  @override
+  State<PpgsAssetApp> createState() => _PpgsAssetAppState();
+}
+
+class _PpgsAssetAppState extends State<PpgsAssetApp> {
+  late final GoRouter _router;
+
+  @override
+  void initState() {
+    super.initState();
+    _router = createAppRouter(widget.services.authViewModel);
+    widget.services.authViewModel.addListener(_onAuthChanged);
+    unawaited(_syncInitialBind());
+  }
+
+  Future<void> _syncInitialBind() async {
+    await widget.services.syncService
+        .bindUser(widget.services.authViewModel.user);
+    await widget.services.updateService.checkForUpdates(silent: true);
+  }
+
+  void _onAuthChanged() {
+    final authVm = widget.services.authViewModel;
+    unawaited(widget.services.syncService.bindUser(authVm.user));
+    if (authVm.consumeSessionExpiredNotice() && mounted) {
+      AppToast.show(
+        context,
+        type: AppToastType.error,
+        title: 'Session expired',
+        message: 'Please sign in again.',
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.services.authViewModel.removeListener(_onAuthChanged);
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(
+      services: widget.services,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          widget.services.themeController,
+          widget.services.authViewModel,
+        ]),
+        builder: (context, _) {
+          if (widget.services.authViewModel.isBootstrapping) {
+            return MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.light(),
+              darkTheme: AppTheme.dark(),
+              themeMode: widget.services.themeController.themeMode,
+              home: const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              ),
+            );
+          }
+
+          return MaterialApp.router(
+            title: 'PPGS Asset Mobile',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light(),
+            darkTheme: AppTheme.dark(),
+            themeMode: widget.services.themeController.themeMode,
+            routerConfig: _router,
+          );
+        },
+      ),
+    );
+  }
+}

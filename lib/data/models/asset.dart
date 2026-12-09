@@ -1,0 +1,383 @@
+class AssetSpecification {
+  const AssetSpecification({
+    required this.name,
+    required this.value,
+  });
+
+  final String name;
+  final String value;
+
+  Map<String, dynamic> toJson() => {
+        'spec_name': name,
+        'spec_value': value,
+      };
+}
+
+class Asset {
+  const Asset({
+    required this.id,
+    this.assetDetailsId,
+    this.assetCode,
+    this.name,
+    this.subcategory,
+    this.brand,
+    this.serialNumber,
+    this.description,
+    this.price,
+    this.quantity,
+    this.status,
+    this.categoryId,
+    this.categoryName,
+    this.roomId,
+    this.roomName,
+    this.floorId,
+    this.floorName,
+    this.buildingId,
+    this.buildingName,
+    this.supplierId,
+    this.supplierName,
+    this.datePurchased,
+    this.dateDelivered,
+    this.warrantyMonths,
+    this.warrantyEndDate,
+    this.warrantyProvider,
+    this.assetImage,
+    this.specifications = const [],
+    this.cumulativeRepairCost = 0,
+    this.exceedsReplacementThreshold = false,
+    this.location,
+  });
+
+  factory Asset.fromJson(Map<String, dynamic> json) {
+    final currentRoom = json['current_room'] is Map<String, dynamic>
+        ? json['current_room'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+
+    final buildingName = _nonEmpty(json['building_name']) ??
+        _nonEmpty(currentRoom['building_name']);
+    final floorName = _nonEmpty(json['floor_name']) ??
+        _nonEmpty(currentRoom['floor_name']) ??
+        _nonEmpty(currentRoom['floor_number']);
+    final roomName = _nonEmpty(json['room_name']) ??
+        _nonEmpty(currentRoom['room_name']) ??
+        _nonEmpty(currentRoom['name']);
+
+    final computedLocation = _nonEmpty(json['location']) ??
+        [
+          buildingName,
+          if (floorName != null) 'Flr $floorName',
+          roomName,
+        ].whereType<String>().join(' - ');
+
+    final categoryNested = json['category'] is Map<String, dynamic>
+        ? json['category'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final supplierNested = json['supplier'] is Map<String, dynamic>
+        ? json['supplier'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+
+    return Asset(
+      id: _toInt(json['id']) ?? 0,
+      assetDetailsId: _toInt(json['asset_details_id']),
+      assetCode: _nonEmpty(json['asset_code']),
+      name: _nonEmpty(json['name']) ?? _nonEmpty(json['asset_code']),
+      subcategory: _nonEmpty(json['subcategory']),
+      brand: _nonEmpty(json['brand']),
+      serialNumber: _nonEmpty(json['serial_number']),
+      description: _nonEmpty(json['description']),
+      price: _toDouble(json['price']),
+      quantity: _toInt(json['quantity']),
+      status: _nonEmpty(json['status']) ?? 'in_use',
+      categoryId: _toInt(json['category_id']),
+      categoryName: _nonEmpty(json['category_name']) ??
+          _nonEmpty(categoryNested['category_name']) ??
+          _nonEmpty(categoryNested['name']),
+      roomId: _toInt(json['room_id']) ?? _toInt(currentRoom['id']),
+      roomName: roomName,
+      floorId: _toInt(json['floor_id']),
+      floorName: floorName,
+      buildingId: _toInt(json['building_id']),
+      buildingName: buildingName,
+      supplierId: _toInt(json['supplier_id']),
+      supplierName:
+          _nonEmpty(json['supplier_name']) ?? _nonEmpty(supplierNested['name']),
+      datePurchased: _nonEmpty(json['date_purchased']),
+      dateDelivered: _nonEmpty(json['date_delivered']),
+      warrantyMonths: _toInt(json['warranty_months']),
+      warrantyEndDate: _nonEmpty(json['warranty_end_date']),
+      warrantyProvider: _nonEmpty(json['warranty_provider']),
+      assetImage: _nonEmpty(json['asset_image']),
+      specifications: _parseSpecs(json['specifications']),
+      cumulativeRepairCost: _toDouble(json['cumulative_repair_cost']) ?? 0,
+      exceedsReplacementThreshold:
+          json['exceeds_replacement_threshold'] == true ||
+              json['exceeds_replacement_threshold'] == 1,
+      location: computedLocation.isEmpty ? null : computedLocation,
+    );
+  }
+
+  final int id;
+  final int? assetDetailsId;
+  final String? assetCode;
+  final String? name;
+  final String? subcategory;
+  final String? brand;
+  final String? serialNumber;
+  final String? description;
+  final double? price;
+  final int? quantity;
+  final String? status;
+  final int? categoryId;
+  final String? categoryName;
+  final int? roomId;
+  final String? roomName;
+  final int? floorId;
+  final String? floorName;
+  final int? buildingId;
+  final String? buildingName;
+  final int? supplierId;
+  final String? supplierName;
+  final String? datePurchased;
+  final String? dateDelivered;
+  final int? warrantyMonths;
+  final String? warrantyEndDate;
+  final String? warrantyProvider;
+  final String? assetImage;
+  final List<AssetSpecification> specifications;
+  final double cumulativeRepairCost;
+  final bool exceedsReplacementThreshold;
+  final String? location;
+
+  String get displayCode => assetCode ?? '#$id';
+
+  String get displayName => name ?? assetCode ?? 'Asset #$id';
+
+  String get displayLocation {
+    if (location != null && location!.trim().isNotEmpty) return location!;
+    final parts = [
+      buildingName,
+      if (floorName != null) 'Flr $floorName',
+      roomName,
+    ].whereType<String>().where((s) => s.trim().isNotEmpty).toList();
+    return parts.isEmpty ? 'No location' : parts.join(' - ');
+  }
+
+  Asset copyWith({String? status}) {
+    return Asset(
+      id: id,
+      assetDetailsId: assetDetailsId,
+      assetCode: assetCode,
+      name: name,
+      subcategory: subcategory,
+      brand: brand,
+      serialNumber: serialNumber,
+      description: description,
+      price: price,
+      quantity: quantity,
+      status: status ?? this.status,
+      categoryId: categoryId,
+      categoryName: categoryName,
+      roomId: roomId,
+      roomName: roomName,
+      floorId: floorId,
+      floorName: floorName,
+      buildingId: buildingId,
+      buildingName: buildingName,
+      supplierId: supplierId,
+      supplierName: supplierName,
+      datePurchased: datePurchased,
+      dateDelivered: dateDelivered,
+      warrantyMonths: warrantyMonths,
+      warrantyEndDate: warrantyEndDate,
+      warrantyProvider: warrantyProvider,
+      assetImage: assetImage,
+      specifications: specifications,
+      cumulativeRepairCost: cumulativeRepairCost,
+      exceedsReplacementThreshold: exceedsReplacementThreshold,
+      location: location,
+    );
+  }
+
+  /// Builds a `PATCH /api/asset/update/:id` payload that changes `status`
+  /// while preserving all non-status fields that `assetController.updateAsset`
+  /// unconditionally overwrites, and omitting `date_*`, `warranty_*`,
+  /// `delivery_batch_id`, and `asset_image` so existing values stay untouched.
+  Map<String, dynamic> toPreservingUpdatePayload(String newStatus) {
+    return {
+      'name': name?.trim().isNotEmpty == true ? name!.trim() : displayCode,
+      'subcategory': subcategory,
+      'serial_number': serialNumber,
+      'brand': brand,
+      'description': description,
+      'price': price,
+      'supplier_id': supplierId,
+      'category_id': categoryId,
+      'room_id': roomId,
+      'status': newStatus,
+      'specifications': specifications.map((s) => s.toJson()).toList(),
+    };
+  }
+
+  /// Full JSON snapshot used for local SQLite offline caching.
+  Map<String, dynamic> toCacheJson() {
+    return {
+      'id': id,
+      'asset_details_id': assetDetailsId,
+      'asset_code': assetCode,
+      'name': name,
+      'subcategory': subcategory,
+      'brand': brand,
+      'serial_number': serialNumber,
+      'description': description,
+      'price': price,
+      'quantity': quantity,
+      'status': status,
+      'category_id': categoryId,
+      'category_name': categoryName,
+      'room_id': roomId,
+      'room_name': roomName,
+      'floor_id': floorId,
+      'floor_name': floorName,
+      'building_id': buildingId,
+      'building_name': buildingName,
+      'supplier_id': supplierId,
+      'supplier_name': supplierName,
+      'date_purchased': datePurchased,
+      'date_delivered': dateDelivered,
+      'warranty_months': warrantyMonths,
+      'warranty_end_date': warrantyEndDate,
+      'warranty_provider': warrantyProvider,
+      'asset_image': assetImage,
+      'specifications': specifications.map((s) => s.toJson()).toList(),
+      'cumulative_repair_cost': cumulativeRepairCost,
+      'exceeds_replacement_threshold': exceedsReplacementThreshold,
+      'location': location,
+    };
+  }
+
+  static int? _toInt(Object? raw) {
+    if (raw == null) return null;
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw.toString().trim());
+  }
+
+  static double? _toDouble(Object? raw) {
+    if (raw == null) return null;
+    if (raw is double) return raw;
+    if (raw is num) return raw.toDouble();
+    return double.tryParse(raw.toString().trim());
+  }
+
+  static String? _nonEmpty(Object? raw) {
+    if (raw == null) return null;
+    final s = raw.toString().trim();
+    return s.isEmpty ? null : s;
+  }
+
+  static List<AssetSpecification> _parseSpecs(Object? raw) {
+    final result = <AssetSpecification>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map) {
+          final specName =
+              _nonEmpty(item['spec_name']) ?? _nonEmpty(item['name']);
+          final specVal = item['spec_value'] ?? item['value'];
+          if (specName != null) {
+            result.add(
+              AssetSpecification(
+                name: specName,
+                value: specVal != null ? specVal.toString() : '—',
+              ),
+            );
+          }
+        }
+      }
+    } else if (raw is Map) {
+      raw.forEach((key, val) {
+        final k = key.toString().trim();
+        if (k.isNotEmpty) {
+          result.add(
+            AssetSpecification(
+              name: k,
+              value: val != null ? val.toString() : '—',
+            ),
+          );
+        }
+      });
+    }
+    return List.unmodifiable(result);
+  }
+}
+
+class RoomInventorySummary {
+  const RoomInventorySummary({
+    required this.roomId,
+    required this.roomName,
+    required this.buildingName,
+    required this.floorName,
+    required this.assets,
+    required this.totalAssets,
+    required this.totalUnits,
+    required this.totalValuation,
+  });
+
+  factory RoomInventorySummary.fromAssets({
+    required int roomId,
+    required String roomName,
+    required String buildingName,
+    required String floorName,
+    required List<Asset> assets,
+  }) {
+    final totals = recomputeTotals(assets);
+    return RoomInventorySummary(
+      roomId: roomId,
+      roomName: roomName,
+      buildingName: buildingName,
+      floorName: floorName,
+      assets: List.unmodifiable(assets),
+      totalAssets: totals.totalAssets,
+      totalUnits: totals.totalUnits,
+      totalValuation: totals.totalValuation,
+    );
+  }
+
+  final int roomId;
+  final String roomName;
+  final String buildingName;
+  final String floorName;
+  final List<Asset> assets;
+  final int totalAssets;
+  final int totalUnits;
+  final double totalValuation;
+
+  RoomInventorySummary withUpdatedAsset(Asset updated) {
+    final nextAssets = assets
+        .map((item) => item.id == updated.id ? updated : item)
+        .toList();
+    return RoomInventorySummary.fromAssets(
+      roomId: roomId,
+      roomName: roomName,
+      buildingName: buildingName,
+      floorName: floorName,
+      assets: nextAssets,
+    );
+  }
+
+  static ({int totalAssets, int totalUnits, double totalValuation})
+      recomputeTotals(List<Asset> assets) {
+    var totalUnits = 0;
+    var totalValuation = 0.0;
+    for (final a in assets) {
+      final qty = (a.quantity != null && a.quantity! > 0) ? a.quantity! : 1;
+      final price = (a.price != null && a.price!.isFinite) ? a.price! : 0.0;
+      totalUnits += qty;
+      totalValuation += price * qty;
+    }
+    return (
+      totalAssets: assets.length,
+      totalUnits: totalUnits,
+      totalValuation: totalValuation,
+    );
+  }
+}
