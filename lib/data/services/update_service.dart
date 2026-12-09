@@ -35,6 +35,18 @@ class UpdateInfo {
   final String? sha256Url;
 }
 
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
+}
+
 class UpdateService extends ChangeNotifier {
   UpdateService({
     required this._config,
@@ -42,16 +54,21 @@ class UpdateService extends ChangeNotifier {
     Future<String> Function()? getCurrentVersion,
     Future<void> Function(String apkPath)? openApkFile,
     Future<bool> Function(Uri uri)? launchExternalUrl,
+    Future<Directory> Function()? getTempDirectory,
+    this._isAndroidPlatform,
   })  : _httpClient = httpClient ?? http.Client(),
         _getCurrentVersion = getCurrentVersion ?? _defaultCurrentVersion,
         _openApkFile = openApkFile ?? _defaultOpenApkFile,
-        _launchExternalUrl = launchExternalUrl ?? _defaultLaunchExternalUrl;
+        _launchExternalUrl = launchExternalUrl ?? _defaultLaunchExternalUrl,
+        _getTempDirectory = getTempDirectory ?? getTemporaryDirectory;
 
   final AppConfig _config;
   final http.Client _httpClient;
   final Future<String> Function() _getCurrentVersion;
   final Future<void> Function(String apkPath) _openApkFile;
   final Future<bool> Function(Uri uri) _launchExternalUrl;
+  final Future<Directory> Function() _getTempDirectory;
+  final bool? _isAndroidPlatform;
 
   UpdateInfo? _availableUpdate;
   UpdateInfo? get availableUpdate => _availableUpdate;
@@ -270,7 +287,8 @@ class UpdateService extends ChangeNotifier {
     }
 
     _error = null;
-    if (kIsWeb || !Platform.isAndroid || update.apkDownloadUrl == null) {
+    final isAndroid = _isAndroidPlatform ?? (!kIsWeb && Platform.isAndroid);
+    if (!isAndroid || update.apkDownloadUrl == null) {
       final launched = await _launchExternalUrl(Uri.parse(update.htmlUrl));
       return (
         started: launched,
@@ -282,6 +300,8 @@ class UpdateService extends ChangeNotifier {
     _downloadProgress = 0;
     notifyListeners();
 
+    File? downloadedFile;
+    IOSink? sink;
     try {
       final request = http.Request('GET', Uri.parse(update.apkDownloadUrl!));
       final streamed =
@@ -293,18 +313,20 @@ class UpdateService extends ChangeNotifier {
       }
 
       final totalBytes = streamed.contentLength ?? update.apkSizeBytes ?? 0;
-      final tempDir = await getTemporaryDirectory();
+      final tempDir = await _getTempDirectory();
       final filename = update.apkName?.isNotEmpty == true
           ? update.apkName!
           : 'ppgs-asset-mobile-${update.tagName}.apk';
       final file = File(p.join(tempDir.path, filename));
-      final sink = file.openWrite();
-      final chunks = <int>[];
+      downloadedFile = file;
+      sink = file.openWrite();
+      final digestSink = _DigestSink();
+      final hashInput = sha256.startChunkedConversion(digestSink);
       var received = 0;
 
       await for (final chunk in streamed.stream) {
         sink.add(chunk);
-        chunks.addAll(chunk);
+        hashInput.add(chunk);
         received += chunk.length;
         if (totalBytes > 0) {
           _downloadProgress = (received / totalBytes).clamp(0.0, 1.0);
@@ -313,6 +335,8 @@ class UpdateService extends ChangeNotifier {
       }
       await sink.flush();
       await sink.close();
+      sink = null;
+      hashInput.close();
 
       if (update.sha256Url != null) {
         final shaResponse = await _httpClient
@@ -321,7 +345,8 @@ class UpdateService extends ChangeNotifier {
         if (shaResponse.statusCode >= 200 && shaResponse.statusCode < 300) {
           final expected = parseExpectedSha256(shaResponse.body, filename);
           if (expected != null) {
-            final actual = sha256.convert(chunks).toString().toLowerCase();
+            final actual =
+                (digestSink.value?.toString() ?? '').toLowerCase();
             if (actual != expected) {
               if (await file.exists()) {
                 await file.delete();
@@ -340,6 +365,16 @@ class UpdateService extends ChangeNotifier {
       await _openApkFile(file.path);
       return (started: true, error: null);
     } catch (err) {
+      if (sink != null) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      if (downloadedFile != null && await downloadedFile.exists()) {
+        try {
+          await downloadedFile.delete();
+        } catch (_) {}
+      }
       _error = err.toString();
       return (started: false, error: _error);
     } finally {
