@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/constants/roles.dart';
 import '../local/offline_database.dart';
 import '../models/repair_request.dart';
 import '../models/user_profile.dart';
@@ -188,12 +189,16 @@ class SyncService extends ChangeNotifier {
 
       if (!stillOffline) {
         try {
-          // Reconcile local SQLite mirror with Supabase authoritative state.
-          await Future.wait([
-            _assetRepository.fetchAllAssets(user),
-            _assetRepository.fetchRooms(),
-            _assetRepository.fetchCategories(),
-          ]);
+          // Reconcile local mirror with Supabase authoritative state using user RBAC.
+          if (canAccessInventoryRole(user.role)) {
+            final scopedAssets = await _assetRepository.fetchAllAssets(user);
+            await Future.wait([
+              _assetRepository.fetchRooms(user),
+              _assetRepository.fetchCategories(user, scopedAssets: scopedAssets),
+            ]);
+          } else if (canSubmitRepairRequestRole(user.role)) {
+            await _assetRepository.fetchRooms(user, forRepair: true);
+          }
           _isOnline = true;
           await _offlineDb.setLastSyncedAt(DateTime.now().toUtc());
         } on ApiException catch (e) {

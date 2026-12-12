@@ -1,0 +1,134 @@
+name: Deploy Web PWA to Vercel
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-pwa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build & Deploy Flutter Web PWA
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Vercel credentials & target environment
+        id: vercel_ctx
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -z "$VERCEL_TOKEN" ]; then
+            echo "Skipping Vercel deploy on PR without VERCEL_TOKEN."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "::error::Missing VERCEL_TOKEN secret or VERCEL_ORG_ID / VERCEL_PROJECT_ID repository variables."
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "env_name=production" >> "$GITHUB_OUTPUT"
+            echo "prod_flag=--prod" >> "$GITHUB_OUTPUT"
+          else
+            echo "env_name=preview" >> "$GITHUB_OUTPUT"
+            echo "prod_flag=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Node.js
+        if: steps.vercel_ctx.outputs.should_deploy == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Configure runtime secrets for Web build
+        shell: bash
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$API_BASE_URL" ] || [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              cp .env.example .env
+              echo "BUILD_MODE=dummy" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::error::Missing API_BASE_URL, SUPABASE_URL, or SUPABASE_PUBLISHABLE_KEY secret."
+            exit 1
+          fi
+          {
+            echo "API_BASE_URL=${API_BASE_URL}"
+            echo "SUPABASE_URL=${SUPABASE_URL}"
+            echo "SUPABASE_PUBLISHABLE_KEY=${SUPABASE_PUBLISHABLE_KEY}"
+            echo "GITHUB_REPO=${GITHUB_REPO}"
+          } > .env
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web PWA
+        run: |
+          if [ "${BUILD_MODE:-}" = "dummy" ]; then
+            flutter build web --release \
+              --dart-define=API_BASE_URL=https://example.invalid \
+              --dart-define=SUPABASE_URL=https://example.supabase.co \
+              --dart-define=SUPABASE_PUBLISHABLE_KEY=ci_dummy_key \
+              --dart-define=GITHUB_REPO=${{ github.repository }}
+          else
+            flutter build web --release \
+              --dart-define-from-file=.env \
+              --dart-define=GITHUB_REPO=${{ github.repository }}
+          fi
+
+      - name: Install Vercel CLI
+        if: steps.vercel_ctx.outputs.should_deploy == 'true'
+        run: npm install -g vercel@latest
+
+      - name: Pull Vercel environment configuration
+        if: steps.vercel_ctx.outputs.should_deploy == 'true'
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          vercel pull --yes \
+            --environment=${{ steps.vercel_ctx.outputs.env_name }} \
+            --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build Vercel prebuilt artifact
+        if: steps.vercel_ctx.outputs.should_deploy == 'true'
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          vercel build ${{ steps.vercel_ctx.outputs.prod_flag }} \
+            --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy prebuilt PWA to Vercel
+        if: steps.vercel_ctx.outputs.should_deploy == 'true'
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          vercel deploy --prebuilt ${{ steps.vercel_ctx.outputs.prod_flag }} \
+            --token=${{ secrets.VERCEL_TOKEN }}

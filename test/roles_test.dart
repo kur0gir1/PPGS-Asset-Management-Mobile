@@ -98,11 +98,84 @@ void main() {
     test('teacher can only submit repair requests', () {
       expect(canAccessInventoryRole(UserRole.teacher), isFalse);
       expect(canSubmitRepairRequestRole(UserRole.teacher), isTrue);
+      expect(canBrowseRepairAssetPicker(UserRole.teacher), isFalse);
       expect(
         canEditAssetStatusForUser(
           role: UserRole.teacher,
           assignedRoomIds: const [1],
           assetRoomId: 1,
+        ),
+        isFalse,
+      );
+    });
+
+    test('room-scoped and repair lookup helpers enforce role boundaries', () {
+      expect(isRoomScopedRole(UserRole.office), isTrue);
+      expect(isRoomScopedRole(UserRole.staff), isFalse);
+      expect(isRoomScopedRole(UserRole.admin), isFalse);
+      expect(canAccessInventoryRole(''), isFalse);
+      expect(canAccessInventoryRole(null), isFalse);
+
+      expect(canBrowseRepairAssetPicker(UserRole.admin), isTrue);
+      expect(canBrowseRepairAssetPicker(UserRole.staff), isTrue);
+      expect(canBrowseRepairAssetPicker(UserRole.office), isTrue);
+      expect(canBrowseRepairAssetPicker(UserRole.studentAssistant), isFalse);
+
+      expect(
+        canViewRoomForUser(
+          role: UserRole.office,
+          assignedRoomIds: const [10],
+          roomId: 10,
+        ),
+        isTrue,
+      );
+      expect(
+        canViewRoomForUser(
+          role: UserRole.office,
+          assignedRoomIds: const [10],
+          roomId: 99,
+        ),
+        isFalse,
+      );
+      expect(
+        canViewRoomForUser(
+          role: UserRole.teacher,
+          assignedRoomIds: const [10],
+          roomId: 10,
+        ),
+        isFalse,
+      );
+
+      expect(
+        canSelectRepairRoomForUser(
+          role: UserRole.teacher,
+          assignedRoomIds: const [],
+          roomId: 99,
+        ),
+        isTrue,
+      );
+      expect(
+        canSelectRepairRoomForUser(
+          role: UserRole.office,
+          assignedRoomIds: const [10],
+          roomId: 99,
+        ),
+        isFalse,
+      );
+
+      expect(
+        canLookupAssetForRepair(
+          role: UserRole.teacher,
+          assignedRoomIds: const [],
+          assetRoomId: 99,
+        ),
+        isTrue,
+      );
+      expect(
+        canLookupAssetForRepair(
+          role: UserRole.office,
+          assignedRoomIds: const [10],
+          assetRoomId: 99,
         ),
         isFalse,
       );

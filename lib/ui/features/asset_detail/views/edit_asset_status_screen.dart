@@ -4,8 +4,11 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/constants/asset_status.dart';
 import '../../../../core/constants/roles.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../data/models/user_profile.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/unified_top_nav.dart';
+import '../../auth/view_models/auth_view_model.dart';
 import '../view_models/asset_detail_view_model.dart';
 
 class EditAssetStatusScreen extends StatefulWidget {
@@ -22,25 +25,51 @@ class EditAssetStatusScreen extends StatefulWidget {
 
 class _EditAssetStatusScreenState extends State<EditAssetStatusScreen> {
   AssetDetailViewModel? _vm;
+  AuthViewModel? _authVm;
+  String _boundUserScopeKey = '';
+
+  String _scopeKeyFor(UserProfile? user) {
+    if (user == null) return '';
+    return '${user.id}:${normalizeRole(user.role)}:${user.roomIds.join(',')}';
+  }
+
+  void _onAuthChanged() {
+    final user = _authVm?.user;
+    final nextKey = _scopeKeyFor(user);
+    if (nextKey == _boundUserScopeKey) return;
+    _boundUserScopeKey = nextKey;
+    if (user != null) {
+      _vm?.load(widget.assetId, user);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final services = AppScope.of(context);
+    if (_authVm != services.authViewModel) {
+      _authVm?.removeListener(_onAuthChanged);
+      _authVm = services.authViewModel;
+      _authVm!.addListener(_onAuthChanged);
+    }
     if (_vm == null) {
-      final services = AppScope.of(context);
       _vm = AssetDetailViewModel(
         assetRepository: services.assetRepository,
         pdfReportService: services.pdfReportService,
       );
       final user = services.authViewModel.user;
+      _boundUserScopeKey = _scopeKeyFor(user);
       if (user != null) {
         _vm!.load(widget.assetId, user);
       }
+    } else {
+      _onAuthChanged();
     }
   }
 
   @override
   void dispose() {
+    _authVm?.removeListener(_onAuthChanged);
     _vm?.dispose();
     super.dispose();
   }
@@ -81,9 +110,17 @@ class _EditAssetStatusScreenState extends State<EditAssetStatusScreen> {
 
     return Scaffold(
       backgroundColor: semantic.background,
-      appBar: AppBar(title: const Text('Update Asset Status')),
+      appBar: const UnifiedTopNavBar(
+        title: 'Update Asset Status',
+        showBackButton: true,
+        showSettings: false,
+      ),
       body: SafeArea(
-        child: ListenableBuilder(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListenableBuilder(
           listenable: vm,
           builder: (context, _) {
             if (vm.isLoading) {
@@ -219,6 +256,8 @@ class _EditAssetStatusScreenState extends State<EditAssetStatusScreen> {
               ),
             );
           },
+            ),
+          ),
         ),
       ),
     );

@@ -38,6 +38,9 @@ class ScannerViewModel extends ChangeNotifier {
   String _roomSearchQuery = '';
   String get roomSearchQuery => _roomSearchQuery;
 
+  String _roomStatusFilter = 'all';
+  String get roomStatusFilter => _roomStatusFilter;
+
   final Map<int, String> _roomStatusDrafts = {};
   String _singleAssetStatusDraft = 'in_use';
   String get singleAssetStatusDraft => _singleAssetStatusDraft;
@@ -58,25 +61,53 @@ class ScannerViewModel extends ChangeNotifier {
   }
 
   void setRoomSearchQuery(String query) {
-    _roomSearchQuery = query;
-    notifyListeners();
+    if (_roomSearchQuery != query) {
+      _roomSearchQuery = query;
+      notifyListeners();
+    }
+  }
+
+  void setRoomStatusFilter(String status) {
+    final normalized = status == 'all' ? 'all' : normalizeAssetStatusKey(status);
+    if (_roomStatusFilter != normalized) {
+      _roomStatusFilter = normalized;
+      notifyListeners();
+    }
   }
 
   List<Asset> get filteredRoomAssets {
     final assets = _roomSummary?.assets ?? const <Asset>[];
     final q = _roomSearchQuery.trim().toLowerCase();
-    if (q.isEmpty) return assets;
+    final tokens = q.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+
     return assets.where((item) {
-      final fields = [
+      if (_roomStatusFilter != 'all') {
+        final st = normalizeAssetStatusKey(item.status);
+        final matchesStatus = _roomStatusFilter == 'under_maintenance'
+            ? (st == 'under_maintenance' || st == 'maintenance')
+            : st == _roomStatusFilter;
+        if (!matchesStatus) return false;
+      }
+
+      if (tokens.isEmpty) return true;
+      final corpus = [
+        item.id.toString(),
         item.assetCode,
         item.name,
         item.brand,
+        item.model,
         item.serialNumber,
         item.categoryName,
         item.status,
         getAssetStatusLabel(item.status),
-      ];
-      return fields.any((f) => (f ?? '').toLowerCase().contains(q));
+      ].whereType<String>().join(' ').toLowerCase();
+      final compactCorpus = corpus.replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+      return tokens.every((token) {
+        final compactToken = token.replaceAll(RegExp(r'[^a-z0-9]'), '');
+        return corpus.contains(token) ||
+            (compactToken.isNotEmpty && compactCorpus.contains(compactToken));
+      });
     }).toList();
   }
 
@@ -100,6 +131,7 @@ class ScannerViewModel extends ChangeNotifier {
     _foundAsset = null;
     _roomSummary = null;
     _roomSearchQuery = '';
+    _roomStatusFilter = 'all';
     _roomStatusDrafts.clear();
     notifyListeners();
   }
@@ -110,6 +142,13 @@ class ScannerViewModel extends ChangeNotifier {
   ) async {
     if (_scanLocked || _isLoading) {
       return (openModal: false, error: null);
+    }
+
+    if (!canAccessInventoryRole(user.role)) {
+      return (
+        openModal: false,
+        error: 'Your account role cannot access inventory scanning.',
+      );
     }
 
     _scanLocked = true;
@@ -131,12 +170,15 @@ class ScannerViewModel extends ChangeNotifier {
       _roomSummary = null;
       _roomStatusDrafts.clear();
       _roomSearchQuery = '';
+      _roomStatusFilter = 'all';
 
       final asset = await _assetRepository.fetchAssetByTagOrId(rawData, user);
       if (asset == null) {
         return (
           openModal: false,
-          error: 'Asset not found. Please check the QR code and try again.',
+          error: isRoomScopedRole(user.role)
+              ? 'Asset not found or outside your assigned room scope.'
+              : 'Asset not found. Please check the QR code or code and try again.',
         );
       }
 
@@ -159,6 +201,17 @@ class ScannerViewModel extends ChangeNotifier {
     String? fallbackBuildingName,
     String? fallbackFloorName,
   }) async {
+    if (!canViewRoomForUser(
+      role: user.role,
+      assignedRoomIds: user.roomIds,
+      roomId: roomId,
+    )) {
+      return (
+        openModal: false,
+        error: 'Access denied. You can only view rooms assigned to your office.',
+      );
+    }
+
     _scanLocked = true;
     _isLoading = true;
     notifyListeners();
@@ -180,6 +233,7 @@ class ScannerViewModel extends ChangeNotifier {
           ),
         );
       _roomSearchQuery = '';
+      _roomStatusFilter = 'all';
       _foundAsset = null;
       return (openModal: true, error: null);
     } catch (err) {
@@ -254,13 +308,17 @@ class ScannerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<String?> exportFoundAssetPdf() async {
+  Future<String?> exportFoundAssetPdf(UserProfile user) async {
     final asset = _foundAsset;
     if (asset == null || _isExportingPdf) return null;
     _isExportingPdf = true;
     notifyListeners();
     try {
-      await _pdfReportService.shareOrPrintAssetPdf(asset);
+      final enriched = (asset.specifications.isEmpty &&
+              asset.movementHistory.isEmpty)
+          ? (await _assetRepository.fetchAssetById(asset.id, user)) ?? asset
+          : asset;
+      await _pdfReportService.shareOrPrintAssetPdf(enriched);
       return null;
     } catch (err) {
       return err.toString();

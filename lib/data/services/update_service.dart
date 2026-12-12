@@ -1,17 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/config/app_config.dart';
+import 'update_installer_stub.dart'
+    if (dart.library.io) 'update_installer_io.dart';
 
 class UpdateInfo {
   const UpdateInfo({
@@ -35,39 +33,25 @@ class UpdateInfo {
   final String? sha256Url;
 }
 
-class _DigestSink implements Sink<Digest> {
-  Digest? value;
-
-  @override
-  void add(Digest data) {
-    value = data;
-  }
-
-  @override
-  void close() {}
-}
-
 class UpdateService extends ChangeNotifier {
   UpdateService({
     required this._config,
     http.Client? httpClient,
     Future<String> Function()? getCurrentVersion,
-    Future<void> Function(String apkPath)? openApkFile,
+    this._openApkFile,
     Future<bool> Function(Uri uri)? launchExternalUrl,
-    Future<Directory> Function()? getTempDirectory,
+    this._getTempDirectory,
     this._isAndroidPlatform,
   })  : _httpClient = httpClient ?? http.Client(),
         _getCurrentVersion = getCurrentVersion ?? _defaultCurrentVersion,
-        _openApkFile = openApkFile ?? _defaultOpenApkFile,
-        _launchExternalUrl = launchExternalUrl ?? _defaultLaunchExternalUrl,
-        _getTempDirectory = getTempDirectory ?? getTemporaryDirectory;
+        _launchExternalUrl = launchExternalUrl ?? _defaultLaunchExternalUrl;
 
   final AppConfig _config;
   final http.Client _httpClient;
   final Future<String> Function() _getCurrentVersion;
-  final Future<void> Function(String apkPath) _openApkFile;
+  final Future<void> Function(String apkPath)? _openApkFile;
   final Future<bool> Function(Uri uri) _launchExternalUrl;
-  final Future<Directory> Function() _getTempDirectory;
+  final Future<dynamic> Function()? _getTempDirectory;
   final bool? _isAndroidPlatform;
 
   UpdateInfo? _availableUpdate;
@@ -94,16 +78,6 @@ class UpdateService extends ChangeNotifier {
   static Future<String> _defaultCurrentVersion() async {
     final info = await PackageInfo.fromPlatform();
     return info.version;
-  }
-
-  static Future<void> _defaultOpenApkFile(String apkPath) async {
-    final result = await OpenFilex.open(
-      apkPath,
-      type: 'application/vnd.android.package-archive',
-    );
-    if (result.type != ResultType.done) {
-      throw StateError(result.message);
-    }
   }
 
   static Future<bool> _defaultLaunchExternalUrl(Uri uri) =>
@@ -287,7 +261,7 @@ class UpdateService extends ChangeNotifier {
     }
 
     _error = null;
-    final isAndroid = _isAndroidPlatform ?? (!kIsWeb && Platform.isAndroid);
+    final isAndroid = _isAndroidPlatform ?? isNativeAndroidPlatform();
     if (!isAndroid || update.apkDownloadUrl == null) {
       final launched = await _launchExternalUrl(Uri.parse(update.htmlUrl));
       return (
@@ -300,81 +274,26 @@ class UpdateService extends ChangeNotifier {
     _downloadProgress = 0;
     notifyListeners();
 
-    File? downloadedFile;
-    IOSink? sink;
     try {
-      final request = http.Request('GET', Uri.parse(update.apkDownloadUrl!));
-      final streamed =
-          await _httpClient.send(request).timeout(const Duration(minutes: 2));
-      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-        throw StateError(
-          'Failed to download APK (${streamed.statusCode}).',
-        );
-      }
-
-      final totalBytes = streamed.contentLength ?? update.apkSizeBytes ?? 0;
-      final tempDir = await _getTempDirectory();
       final filename = update.apkName?.isNotEmpty == true
           ? update.apkName!
           : 'ppgs-asset-mobile-${update.tagName}.apk';
-      final file = File(p.join(tempDir.path, filename));
-      downloadedFile = file;
-      sink = file.openWrite();
-      final digestSink = _DigestSink();
-      final hashInput = sha256.startChunkedConversion(digestSink);
-      var received = 0;
-
-      await for (final chunk in streamed.stream) {
-        sink.add(chunk);
-        hashInput.add(chunk);
-        received += chunk.length;
-        if (totalBytes > 0) {
-          _downloadProgress = (received / totalBytes).clamp(0.0, 1.0);
+      await downloadVerifyAndInstallApk(
+        httpClient: _httpClient,
+        apkDownloadUrl: update.apkDownloadUrl!,
+        filename: filename,
+        expectedSizeBytes: update.apkSizeBytes,
+        sha256Url: update.sha256Url,
+        parseExpectedSha256: parseExpectedSha256,
+        onProgress: (progress) {
+          _downloadProgress = progress;
           notifyListeners();
-        }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
-      hashInput.close();
-
-      if (update.sha256Url != null) {
-        final shaResponse = await _httpClient
-            .get(Uri.parse(update.sha256Url!))
-            .timeout(const Duration(seconds: 15));
-        if (shaResponse.statusCode >= 200 && shaResponse.statusCode < 300) {
-          final expected = parseExpectedSha256(shaResponse.body, filename);
-          if (expected != null) {
-            final actual =
-                (digestSink.value?.toString() ?? '').toLowerCase();
-            if (actual != expected) {
-              if (await file.exists()) {
-                await file.delete();
-              }
-              throw StateError(
-                'Downloaded APK failed SHA-256 integrity verification.',
-              );
-            }
-          }
-        }
-      }
-
-      _downloadProgress = 1.0;
-      notifyListeners();
-
-      await _openApkFile(file.path);
+        },
+        openApkFile: _openApkFile,
+        getTempDirectory: _getTempDirectory,
+      );
       return (started: true, error: null);
     } catch (err) {
-      if (sink != null) {
-        try {
-          await sink.close();
-        } catch (_) {}
-      }
-      if (downloadedFile != null && await downloadedFile.exists()) {
-        try {
-          await downloadedFile.delete();
-        } catch (_) {}
-      }
       _error = err.toString();
       return (started: false, error: _error);
     } finally {

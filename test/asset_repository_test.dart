@@ -8,12 +8,17 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ppgs_asset_management_mobile/core/config/app_config.dart';
 import 'package:ppgs_asset_management_mobile/data/local/offline_database.dart';
+import 'package:ppgs_asset_management_mobile/data/models/asset.dart';
 import 'package:ppgs_asset_management_mobile/data/models/user_profile.dart';
 import 'package:ppgs_asset_management_mobile/data/repositories/asset_repository.dart';
+import 'package:ppgs_asset_management_mobile/data/repositories/auth_repository.dart';
 import 'package:ppgs_asset_management_mobile/data/repositories/repair_repository.dart';
 import 'package:ppgs_asset_management_mobile/data/services/api_client.dart';
+import 'package:ppgs_asset_management_mobile/data/services/pdf_report_service.dart';
 import 'package:ppgs_asset_management_mobile/data/services/secure_storage_service.dart';
+import 'package:ppgs_asset_management_mobile/data/services/supabase_rpc_service.dart';
 import 'package:ppgs_asset_management_mobile/data/services/sync_service.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/catalog/view_models/catalog_view_model.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _InMemoryStorage implements KeyValueStorage {
@@ -30,6 +35,7 @@ class _InMemoryStorage implements KeyValueStorage {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
   const testConfig = AppConfig(
@@ -76,6 +82,10 @@ void main() {
       () async {
     final storage = _InMemoryStorage();
     await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
     final offlineDb = await OfflineDatabase.open(
       factory: databaseFactoryFfi,
       dbPath: inMemoryDatabasePath,
@@ -138,6 +148,10 @@ void main() {
       () async {
     final storage = _InMemoryStorage();
     await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
     final offlineDb = await OfflineDatabase.open(
       factory: databaseFactoryFfi,
       dbPath: inMemoryDatabasePath,
@@ -251,6 +265,10 @@ void main() {
   test('401 response clears session and emits onUnauthorized', () async {
     final storage = _InMemoryStorage();
     await storage.write(ApiClient.tokenStorageKey, 'expired-jwt');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
     await storage.write(ApiClient.userStorageKey, '{"id":1,"username":"a"}');
     final offlineDb = await OfflineDatabase.open(
       factory: databaseFactoryFfi,
@@ -283,5 +301,266 @@ void main() {
 
     await sub.cancel();
     await offlineDb.close();
+  });
+
+  test('Office RBAC filters assets/rooms before caching and Teacher lookup is redacted & uncached',
+      () async {
+    final storage = _InMemoryStorage();
+    await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    final offlineDb = await OfflineDatabase.open(
+      factory: databaseFactoryFfi,
+      dbPath: inMemoryDatabasePath,
+    );
+
+    final assetRoom12 = sampleAssetJson();
+    final assetRoom99 = {
+      ...sampleAssetJson(),
+      'id': 99,
+      'asset_code': 'AC-0099',
+      'name': 'Admin Split AC',
+      'room_id': 99,
+      'room_name': 'Executive Office',
+    };
+
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/asset' &&
+          request.url.queryParameters['q'] == 'AC-0099') {
+        return http.Response(jsonEncode([assetRoom99]), 200);
+      }
+      if (request.url.path == '/api/asset') {
+        return http.Response(jsonEncode([assetRoom12, assetRoom99]), 200);
+      }
+      if (request.url.path == '/api/room') {
+        return http.Response(
+          jsonEncode([
+            {'id': 12, 'room_name': 'PPGS Office', 'building_name': 'Main'},
+            {'id': 99, 'room_name': 'Executive Office', 'building_name': 'Main'},
+          ]),
+          200,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+
+    final apiClient = ApiClient(
+      config: testConfig,
+      storage: storage,
+      httpClient: client,
+    );
+    final repo = AssetRepository(apiClient: apiClient, offlineDb: offlineDb);
+
+    const officeUser = UserProfile(
+      id: 7,
+      username: 'office1',
+      firstName: 'Office',
+      lastName: 'User',
+      role: 'office',
+      roomIds: [12],
+    );
+    final officeAssets = await repo.fetchAllAssets(officeUser);
+    expect(officeAssets.map((a) => a.id).toList(), [42]);
+    expect((await offlineDb.getCachedAssets()).map((a) => a.id).toList(), [42]);
+
+    final officeRooms = await repo.fetchRooms(officeUser);
+    expect(officeRooms.map((r) => r.id).toList(), [12]);
+
+    const teacherUser = UserProfile(
+      id: 8,
+      username: 'teacher1',
+      firstName: 'Maria',
+      lastName: 'Cruz',
+      role: 'teacher',
+    );
+    expect(await repo.fetchAllAssets(teacherUser), isEmpty);
+
+    await offlineDb.clearEntityCaches();
+    final lookedUp =
+        await repo.lookupSingleAssetForRepair('ac0099', teacherUser);
+    expect(lookedUp, isNotNull);
+    expect(lookedUp!.assetCode, 'AC-0099');
+    expect(lookedUp.price, isNull); // redacted financial info
+    expect(await offlineDb.getCachedAssets(), isEmpty);
+
+    await offlineDb.close();
+  });
+
+  test('7-day session TTL and JWT exp force re-login and clear cached data',
+      () async {
+    final storage = _InMemoryStorage();
+    final baseTime = DateTime.utc(2026, 6, 1, 12, 0);
+    var currentTime = baseTime;
+
+    String buildJwt(DateTime exp) {
+      final header = base64Url.encode(utf8.encode('{"alg":"HS256","typ":"JWT"}'));
+      final payload = base64Url.encode(
+        utf8.encode(
+          jsonEncode({'sub': '1', 'exp': exp.millisecondsSinceEpoch ~/ 1000}),
+        ),
+      );
+      return '$header.$payload.sig';
+    }
+
+    final validToken = buildJwt(baseTime.add(const Duration(days: 10)));
+    await storage.write(ApiClient.tokenStorageKey, validToken);
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      baseTime.toIso8601String(),
+    );
+    await storage.write(
+      ApiClient.userStorageKey,
+      jsonEncode(adminUser.toJson()),
+    );
+
+    final offlineDb = await OfflineDatabase.open(
+      factory: databaseFactoryFfi,
+      dbPath: inMemoryDatabasePath,
+    );
+    await offlineDb.replaceCachedAssets([Asset.fromJson(sampleAssetJson())]);
+
+    var cacheCleared = false;
+    final apiClient = ApiClient(
+      config: testConfig,
+      storage: storage,
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+      nowUtc: () => currentTime,
+      onSessionCleared: () async {
+        cacheCleared = true;
+        await offlineDb.clearEntityCaches();
+      },
+    );
+    final authRepo = AuthRepository(
+      apiClient: apiClient,
+      supabaseRpc: SupabaseRpcService(config: testConfig),
+      storage: storage,
+      offlineDb: offlineDb,
+      nowUtc: () => currentTime,
+    );
+
+    // Within 7 days: valid
+    currentTime = baseTime.add(const Duration(days: 6));
+    final activeSession = await authRepo.restoreSession();
+    expect(activeSession.expired, isFalse);
+    expect(activeSession.user?.id, adminUser.id);
+
+    // Past 7 days: expired & caches cleared
+    currentTime = baseTime.add(const Duration(days: 7, seconds: 1));
+    final expiredSession = await authRepo.restoreSession();
+    expect(expiredSession.expired, isTrue);
+    expect(expiredSession.user, isNull);
+    expect(cacheCleared, isTrue);
+    expect(await storage.read(ApiClient.tokenStorageKey), isNull);
+    expect(await offlineDb.getCachedAssets(), isEmpty);
+
+    await offlineDb.close();
+  });
+
+  test('CatalogViewModel supports compact code, QR URL, multi-token search and multi-filters',
+      () async {
+    final storage = _InMemoryStorage();
+    await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    final offlineDb = await OfflineDatabase.open(
+      factory: databaseFactoryFfi,
+      dbPath: inMemoryDatabasePath,
+    );
+
+    final assetsJson = [
+      sampleAssetJson(status: 'in_use'),
+      {
+        'id': 55,
+        'asset_code': 'AC-0001',
+        'name': 'Split Inverter AC',
+        'brand': 'Daikin',
+        'status': 'under_maintenance',
+        'category_name': 'Airconditioning',
+        'room_id': 14,
+        'room_name': 'Library',
+        'price': 35000,
+      },
+    ];
+
+    final apiClient = ApiClient(
+      config: testConfig,
+      storage: storage,
+      httpClient: MockClient((req) async {
+        if (req.url.path == '/api/asset') {
+          return http.Response(jsonEncode(assetsJson), 200);
+        }
+        if (req.url.path == '/api/category') {
+          return http.Response(
+            jsonEncode([
+              {'id': 5, 'name': 'IT Equipment'},
+              {'id': 6, 'name': 'Airconditioning'},
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/api/room') {
+          return http.Response(
+            jsonEncode([
+              {'id': 12, 'room_name': 'PPGS Office'},
+              {'id': 14, 'room_name': 'Library'},
+            ]),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+    final repo = AssetRepository(apiClient: apiClient, offlineDb: offlineDb);
+    final vm = CatalogViewModel(assetRepository: repo);
+
+    await vm.load(adminUser);
+    expect(vm.filteredAssets.length, 2);
+
+    // Compact code match: ac0001 -> AC-0001
+    vm.setSearchQuery('ac0001');
+    expect(vm.filteredAssets.map((a) => a.id).toList(), [55]);
+
+    // QR URL search
+    vm.setSearchQuery('https://ppgs-assetory.vercel.app/dashboard/assets?q=IT-0042');
+    expect(vm.filteredAssets.map((a) => a.id).toList(), [42]);
+
+    // Reset + status & room filters
+    vm.clearFilters();
+    expect(vm.hasActiveFilters, isFalse);
+    vm.setStatus('under_maintenance');
+    vm.setRoomId(14);
+    expect(vm.hasActiveFilters, isTrue);
+    expect(vm.activeFilterCount, 2);
+    expect(vm.filteredAssets.map((a) => a.id).toList(), [55]);
+
+    await offlineDb.close();
+  });
+
+  test('PdfReportService builds valid PDF dossier bytes with PHP price and movements',
+      () async {
+    final asset = Asset.fromJson({
+      ...sampleAssetJson(),
+      'model': 'Latitude 5430',
+      'building_shortcut': 'MB',
+      'room_code': 'MB-101',
+      'movement_history': [
+        {
+          'movement_type': 'Transfer',
+          'from_location': 'Storage Room',
+          'to_location': 'PPGS Office',
+          'date': '2026-02-01',
+          'notes': 'Assigned to admin desk',
+          'performed_by': 'PPGS Staff',
+        },
+      ],
+    });
+    const service = PdfReportService();
+    final bytes = await service.buildAssetPdfBytes(asset);
+    expect(bytes.length, greaterThan(500));
+    expect(utf8.decode(bytes.take(5).toList(), allowMalformed: true), '%PDF-');
   });
 }

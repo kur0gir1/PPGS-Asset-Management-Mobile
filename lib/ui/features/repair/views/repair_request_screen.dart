@@ -7,11 +7,13 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../data/models/asset.dart';
 import '../../../../data/models/infrastructure.dart';
 import '../../../../data/models/repair_request.dart';
+import '../../../../data/models/user_profile.dart';
 import '../../../../data/repositories/repair_repository.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/detail_row.dart';
-import '../../../core/widgets/settings_button.dart';
+import '../../../core/widgets/unified_top_nav.dart';
+import '../../auth/view_models/auth_view_model.dart';
 import '../view_models/repair_request_view_model.dart';
 
 class RepairRequestScreen extends StatefulWidget {
@@ -23,26 +25,54 @@ class RepairRequestScreen extends StatefulWidget {
 
 class _RepairRequestScreenState extends State<RepairRequestScreen> {
   RepairRequestViewModel? _vm;
+  AuthViewModel? _authVm;
+  String _boundUserScopeKey = '';
   final _lookupController = TextEditingController();
   final _locationController = TextEditingController();
   final _messageController = TextEditingController();
   final _imagePicker = ImagePicker();
 
+  String _scopeKeyFor(UserProfile? user) {
+    if (user == null) return '';
+    return '${user.id}:${normalizeRole(user.role)}:${user.roomIds.join(',')}';
+  }
+
+  void _onAuthChanged() {
+    final user = _authVm?.user;
+    final nextKey = _scopeKeyFor(user);
+    if (nextKey == _boundUserScopeKey) return;
+    _boundUserScopeKey = nextKey;
+    _vm?.selectAsset(null);
+    _syncControllersFromVm();
+    if (user != null && canSubmitRepairRequestRole(user.role)) {
+      _vm?.loadReferenceData(user);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final services = AppScope.of(context);
+    if (_authVm != services.authViewModel) {
+      _authVm?.removeListener(_onAuthChanged);
+      _authVm = services.authViewModel;
+      _authVm!.addListener(_onAuthChanged);
+    }
     if (_vm == null) {
-      final services = AppScope.of(context);
       _vm = RepairRequestViewModel(repairRepository: services.repairRepository);
       final user = services.authViewModel.user;
-      if (user != null) {
+      _boundUserScopeKey = _scopeKeyFor(user);
+      if (user != null && canSubmitRepairRequestRole(user.role)) {
         _vm!.loadReferenceData(user);
       }
+    } else {
+      _onAuthChanged();
     }
   }
 
   @override
   void dispose() {
+    _authVm?.removeListener(_onAuthChanged);
     _lookupController.dispose();
     _locationController.dispose();
     _messageController.dispose();
@@ -64,16 +94,20 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
   }
 
   Future<void> _scanQrForLookup() async {
+    final user = AppScope.of(context).authViewModel.user;
+    if (user == null) return;
     final scanned = await context.push<String>('/repair/scan');
     if (!mounted || scanned == null || scanned.trim().isEmpty) return;
     _vm!.setAssetLookupInput(scanned);
-    _vm!.lookupAsset(scanned);
-    _syncControllersFromVm();
+    await _vm!.lookupAsset(scanned, user);
+    if (mounted) _syncControllersFromVm();
   }
 
-  void _runManualLookup() {
-    _vm!.lookupAsset(_lookupController.text);
-    _syncControllersFromVm();
+  Future<void> _runManualLookup() async {
+    final user = AppScope.of(context).authViewModel.user;
+    if (user == null) return;
+    await _vm!.lookupAsset(_lookupController.text, user);
+    if (mounted) _syncControllersFromVm();
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -109,35 +143,6 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
         title: 'Unable to attach photo',
         message: err.toString(),
       );
-    }
-  }
-
-  Future<void> _openAssetPicker() async {
-    final vm = _vm!;
-    final selected = await showModalBottomSheet<Asset?>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: context.semanticColors.card,
-      builder: (ctx) => _SearchablePickerSheet<Asset>(
-        title: 'Select an asset',
-        noneLabel: 'No specific asset (General facility issue)',
-        items: vm.assets,
-        itemTitle: (a) => a.displayCode,
-        itemSubtitle: (a) => [a.name, a.roomName]
-            .whereType<String>()
-            .where((s) => s.isNotEmpty)
-            .join(' • '),
-        searchMatches: (a, q) => [a.assetCode, a.name, a.roomName, a.serialNumber]
-            .any((v) => (v ?? '').toLowerCase().contains(q)),
-      ),
-    );
-    if (!mounted) return;
-    // Navigator returns null both on dismiss and when choosing "None" via sentinel,
-    // so _SearchablePickerSheet wraps choices cleanly.
-    if (selected != null) {
-      vm.selectAsset(selected);
-      _syncControllersFromVm();
     }
   }
 
@@ -240,9 +245,6 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Keep unused helper reference suppressed cleanly if needed:
-    assert(_openAssetPicker != _openRoomPicker);
-
     final services = AppScope.of(context);
     final user = services.authViewModel.user;
     final semantic = context.semanticColors;
@@ -253,111 +255,45 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
 
     return Scaffold(
       backgroundColor: semantic.background,
+      appBar: const UnifiedTopNavBar(
+        title: 'Repair Desk',
+        subtitle: 'Internal repair request desk',
+      ),
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: vm,
-          builder: (context, _) {
-            final stepInfo = repairSteps[vm.currentStep];
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, bottomInset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                // Top brand & logout bar
-                Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: semantic.divider),
-                      ),
-                      child: Image.asset(
-                        'assets/images/mobile-logo.png',
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'PPGS ASSET MANAGEMENT',
-                            style: TextStyle(
-                              color: semantic.blueTintFg,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.0,
-                            ),
-                          ),
-                          Text(
-                            'Internal repair request desk',
-                            style: TextStyle(
-                              color: semantic.mutedInk,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SettingsButton(),
-                  ],
-                ),
-                const SizedBox(height: 14),
-
-                // Signed-in indicator
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: semantic.success.foreground,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Signed in as ${user?.username ?? ''} (${formatRoleLabel(user?.role)})',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListenableBuilder(
+              listenable: vm,
+              builder: (context, _) {
+                final stepInfo = repairSteps[vm.currentStep];
+                return SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(20, 16, 20, bottomInset),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Submit a repair request',
                         style: TextStyle(
-                          color: semantic.mutedInk,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                          color: semantic.foreground,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.5,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Report an asset issue to authorized PPGS personnel. The request will appear in the web Requests for Repair table.',
+                        style: TextStyle(
+                          color: semantic.mutedInk,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
 
-                Text(
-                  'Submit a repair request',
-                  style: TextStyle(
-                    color: semantic.foreground,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Report an asset issue to authorized PPGS personnel. The request will appear in the web Requests for Repair table.',
-                  style: TextStyle(
-                    color: semantic.mutedInk,
-                    fontSize: 14,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 18),
-
-                // Wizard Card
+                      // Wizard Card
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
@@ -470,12 +406,21 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                                       ),
                                     ),
                                     onPressed: vm.loadingReferenceData ||
+                                            vm.isLookingUpAsset ||
                                             _lookupController.text
                                                 .trim()
                                                 .isEmpty
                                         ? null
                                         : _runManualLookup,
-                                    child: const Text('Lookup'),
+                                    child: vm.isLookingUpAsset
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Text('Lookup'),
                                   ),
                                   const SizedBox(width: 6),
                                   IconButton.filledTonal(
@@ -483,7 +428,9 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                                     style: IconButton.styleFrom(
                                       minimumSize: const Size(48, 48),
                                     ),
-                                    onPressed: _scanQrForLookup,
+                                    onPressed: vm.isLookingUpAsset
+                                        ? null
+                                        : _scanQrForLookup,
                                     icon: const Icon(
                                       Icons.qr_code_scanner_rounded,
                                     ),
@@ -506,15 +453,75 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
                         ),
                         const SizedBox(height: 14),
 
-                        _TriggerField(
-                          label: 'Asset (Optional)',
-                          value: vm.selectedAsset != null
-                              ? '${vm.selectedAsset!.displayCode}${vm.selectedAsset!.name != null ? ' — ${vm.selectedAsset!.name}' : ''}'
-                              : 'No specific asset (General facility issue)',
-                          isPlaceholder: vm.selectedAsset == null,
-                          onTap: _openAssetPickerOutcome,
-                        ),
-                        const SizedBox(height: 14),
+                        if (canBrowseRepairAssetPicker(user?.role)) ...[
+                          _TriggerField(
+                            label: 'Asset (Optional)',
+                            value: vm.selectedAsset != null
+                                ? '${vm.selectedAsset!.displayCode}${vm.selectedAsset!.name != null ? ' — ${vm.selectedAsset!.name}' : ''}'
+                                : 'No specific asset (General facility issue)',
+                            isPlaceholder: vm.selectedAsset == null,
+                            onTap: _openAssetPickerOutcome,
+                          ),
+                          const SizedBox(height: 14),
+                        ] else if (vm.selectedAsset != null) ...[
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: semantic.success.background,
+                              borderRadius: BorderRadius.circular(12),
+                              border:
+                                  Border.all(color: semantic.success.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.verified_outlined,
+                                  size: 18,
+                                  color: semantic.success.foreground,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        vm.selectedAsset!.displayCode,
+                                        style: TextStyle(
+                                          color: semantic.success.foreground,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      Text(
+                                        [
+                                          vm.selectedAsset!.displayName,
+                                          vm.selectedAsset!.roomName,
+                                        ]
+                                            .whereType<String>()
+                                            .where((s) => s.trim().isNotEmpty)
+                                            .join(' • '),
+                                        style: TextStyle(
+                                          color: semantic.foreground,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () {
+                                    vm.selectAsset(null);
+                                    _syncControllersFromVm();
+                                  },
+                                  child: const Text('Clear'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
 
                         _TriggerField(
                           label: 'Room (Optional)',
@@ -850,6 +857,8 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
               ),
             );
           },
+            ),
+          ),
         ),
       ),
     );

@@ -35,16 +35,34 @@ class AssetDetailViewModel extends ChangeNotifier {
   String? get error => _error;
 
   Future<void> load(String tagOrId, UserProfile user) async {
+    if (!canAccessInventoryRole(user.role)) {
+      _asset = null;
+      _isLoading = false;
+      _error = 'Access denied for this role.';
+      notifyListeners();
+      return;
+    }
+
     _isLoading = true;
     _error = null;
     notifyListeners();
 
     try {
       final fetched = await _assetRepository.fetchAssetByTagOrId(tagOrId, user);
-      _asset = fetched;
-      if (fetched != null) {
-        final norm = normalizeAssetStatusKey(fetched.status);
-        _selectedStatus = isValidAssetStatus(norm) ? norm : 'in_use';
+      if (fetched != null &&
+          !canViewAssetForUser(
+            role: user.role,
+            assignedRoomIds: user.roomIds,
+            assetRoomId: fetched.roomId,
+          )) {
+        _asset = null;
+        _error = 'Access denied for your assigned room scope.';
+      } else {
+        _asset = fetched;
+        if (fetched != null) {
+          final norm = normalizeAssetStatusKey(fetched.status);
+          _selectedStatus = isValidAssetStatus(norm) ? norm : 'in_use';
+        }
       }
     } catch (err) {
       _error = err.toString();
@@ -117,13 +135,24 @@ class AssetDetailViewModel extends ChangeNotifier {
     }
   }
 
-  Future<String?> exportPdf() async {
+  Future<String?> exportPdf([UserProfile? user]) async {
     final current = _asset;
     if (current == null || _isExportingPdf) return null;
     _isExportingPdf = true;
     notifyListeners();
     try {
-      await _pdfReportService.shareOrPrintAssetPdf(current);
+      var latest = current;
+      if (user != null) {
+        try {
+          final refreshed =
+              await _assetRepository.fetchAssetById(current.id, user);
+          if (refreshed != null) {
+            latest = refreshed;
+            _asset = refreshed;
+          }
+        } catch (_) {}
+      }
+      await _pdfReportService.shareOrPrintAssetPdf(latest);
       return null;
     } catch (err) {
       return err.toString();

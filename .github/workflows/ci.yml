@@ -48,3 +48,11 @@ jobs:
             --dart-define=SUPABASE_URL=https://example.supabase.co \
             --dart-define=SUPABASE_PUBLISHABLE_KEY=ci_dummy_key \
             --dart-define=GITHUB_REPO=${{ github.repository }}
+
+      - name: Build Web PWA (CI check)
+        run: |
+          flutter build web --release \
+            --dart-define=API_BASE_URL=https://example.invalid \
+            --dart-define=SUPABASE_URL=https://example.supabase.co \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY=ci_dummy_key \
+            --dart-define=GITHUB_REPO=${{ github.repository }}

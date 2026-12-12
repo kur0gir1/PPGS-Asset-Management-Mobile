@@ -16,7 +16,7 @@ class SettingsButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: () => context.push('/settings'),
         child: Container(
-          constraints: const BoxConstraints(minWidth: 40, minHeight: 38),
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: semantic.card,

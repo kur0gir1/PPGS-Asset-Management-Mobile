@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +8,7 @@ import '../../../../data/models/user_profile.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/logout_confirm_dialog.dart';
+import '../../../core/widgets/unified_top_nav.dart';
 import '../../../core/widgets/update_banner.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -102,91 +104,153 @@ class SettingsScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: semantic.background,
-      appBar: AppBar(
-        title: const Text('Settings'),
+      appBar: const UnifiedTopNavBar(
+        title: 'Settings',
+        showBackButton: true,
+        showSettings: false,
       ),
       body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            14,
-            18,
-            MediaQuery.paddingOf(context).bottom + 24,
-          ),
-          children: [
-            if (user != null) ...[
-              _SectionCard(
-                title: 'Account',
-                child: Row(
-                  children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: semantic.blueTintBg,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: semantic.blueTintBorder),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.person_rounded,
-                        color: semantic.blueTintFg,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            user.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: semantic.foreground,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '@${user.username}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: semantic.mutedInk,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: semantic.blueTintBg,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: semantic.blueTintBorder),
-                      ),
-                      child: Text(
-                        formatRoleLabel(user.role),
-                        style: TextStyle(
-                          color: semantic.blueTintFg,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                14,
+                18,
+                MediaQuery.paddingOf(context).bottom + 24,
               ),
-              const SizedBox(height: 14),
-            ],
+              children: [
+                ListenableBuilder(
+                  listenable: services.authViewModel,
+                  builder: (context, _) {
+                    final authUser = services.authViewModel.user;
+                    if (authUser == null) return const SizedBox.shrink();
+                    final expiresAt = services.authViewModel.sessionExpiresAt;
+                    final sessionLabel = expiresAt != null
+                        ? 'Session valid until ${DateFormat('MMM d, yyyy · h:mm a').format(expiresAt.toLocal())}'
+                        : '7-day session active — re-login required after expiry';
+
+                    return Column(
+                      children: [
+                        _SectionCard(
+                          title: 'Account',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: semantic.blueTintBg,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: semantic.blueTintBorder,
+                                      ),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      Icons.person_rounded,
+                                      color: semantic.blueTintFg,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          authUser.displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: semantic.foreground,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '@${authUser.username}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: semantic.mutedInk,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: semantic.blueTintBg,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: semantic.blueTintBorder,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      formatRoleLabel(authUser.role),
+                                      style: TextStyle(
+                                        color: semantic.blueTintFg,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: semantic.elevatedSurface,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: semantic.border),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.verified_user_outlined,
+                                      size: 16,
+                                      color: semantic.primary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        sessionLabel,
+                                        style: TextStyle(
+                                          color: semantic.secondaryInk,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                    );
+                  },
+                ),
 
             // Appearance
             _SectionCard(
@@ -354,55 +418,99 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 14),
 
-            // App Updates
-            _SectionCard(
-              title: 'App Updates',
-              child: ListenableBuilder(
-                listenable: services.updateService,
-                builder: (context, _) {
-                  final updateService = services.updateService;
-                  final versionText = updateService.currentVersion.isNotEmpty
-                      ? 'v${updateService.currentVersion}'
-                      : 'Installed';
+            // App Updates (Native) or iOS PWA Install Guide (Web)
+            if (kIsWeb)
+              _SectionCard(
+                title: 'Install App (iOS / Web PWA)',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Install PPGS Assetory Mobile onto your iPhone or iPad Home Screen for full-screen app mode and camera access:',
+                      style: TextStyle(
+                        color: semantic.secondaryInk,
+                        fontSize: 13.5,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: semantic.blueTintBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: semantic.blueTintBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '1. Open this site in Safari on iOS.\n'
+                            '2. Tap the Share button at the bottom bar.\n'
+                            '3. Tap "Add to Home Screen", then tap Add.',
+                            style: TextStyle(
+                              color: semantic.blueTintFg,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              _SectionCard(
+                title: 'App Updates',
+                child: ListenableBuilder(
+                  listenable: services.updateService,
+                  builder: (context, _) {
+                    final updateService = services.updateService;
+                    final versionText = updateService.currentVersion.isNotEmpty
+                        ? 'v${updateService.currentVersion}'
+                        : 'Installed';
 
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const UpdateBanner(),
-                      Text(
-                        'Current version: $versionText',
-                        style: TextStyle(
-                          color: semantic.mutedInk,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const UpdateBanner(),
+                        Text(
+                          'Current version: $versionText',
+                          style: TextStyle(
+                            color: semantic.mutedInk,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: updateService.isChecking
-                            ? null
-                            : () => _checkForUpdates(context),
-                        icon: updateService.isChecking
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(
-                                Icons.system_update_alt_rounded,
-                                size: 18,
-                              ),
-                        label: Text(
-                          updateService.isChecking
-                              ? 'Checking for updates...'
-                              : 'Check for updates',
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: updateService.isChecking
+                              ? null
+                              : () => _checkForUpdates(context),
+                          icon: updateService.isChecking
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(
+                                  Icons.system_update_alt_rounded,
+                                  size: 18,
+                                ),
+                          label: Text(
+                            updateService.isChecking
+                                ? 'Checking for updates...'
+                                : 'Check for updates',
+                          ),
                         ),
-                      ),
-                    ],
-                  );
-                },
+                      ],
+                    );
+                  },
+                ),
               ),
-            ),
             const SizedBox(height: 18),
 
             // Logout
@@ -415,7 +523,9 @@ class SettingsScreen extends StatelessWidget {
               icon: const Icon(Icons.logout_rounded, size: 18),
               label: const Text('Logout'),
             ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

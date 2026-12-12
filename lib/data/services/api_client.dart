@@ -28,16 +28,23 @@ class ApiClient {
     required this._config,
     required this._storage,
     http.Client? httpClient,
-  })  : _httpClient = httpClient ?? http.Client();
+    DateTime Function()? nowUtc,
+    this._onSessionCleared,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _nowUtc = nowUtc ?? (() => DateTime.now().toUtc());
 
   static const String tokenStorageKey = 'auth_token';
   static const String userStorageKey = 'auth_user';
+  static const String sessionCreatedAtStorageKey = 'auth_session_created_at';
+  static const Duration sessionMaxAge = Duration(days: 7);
   static const Duration _defaultTimeout = Duration(seconds: 12);
   static const Duration _authTimeout = Duration(seconds: 30);
 
   final AppConfig _config;
   final KeyValueStorage _storage;
   final http.Client _httpClient;
+  final DateTime Function() _nowUtc;
+  final Future<void> Function()? _onSessionCleared;
 
   final StreamController<void> _unauthorizedController =
       StreamController<void>.broadcast();
@@ -204,18 +211,75 @@ class ApiClient {
     );
   }
 
+  /// Decodes numeric `exp` claim from a JWT token without requiring external packages.
+  static DateTime? parseJwtExpiryUtc(String token) {
+    final parts = token.trim().split('.');
+    if (parts.length != 3) return null;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final payloadJson = utf8.decode(base64Url.decode(normalized));
+      final decoded = jsonDecode(payloadJson);
+      if (decoded is Map<String, dynamic>) {
+        final exp = decoded['exp'];
+        if (exp is num) {
+          return DateTime.fromMillisecondsSinceEpoch(
+            (exp * 1000).round(),
+            isUtc: true,
+          );
+        }
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
+
+  /// Checks both the 7-day client session age and JWT `exp` claim (if present).
+  static bool isSessionExpired({
+    required String? token,
+    required String? createdAtIso,
+    DateTime? nowUtc,
+  }) {
+    final cleanToken = token?.trim() ?? '';
+    if (cleanToken.isEmpty || cleanToken.startsWith('supabase:')) {
+      return true;
+    }
+    final cleanCreatedAt = createdAtIso?.trim() ?? '';
+    if (cleanCreatedAt.isEmpty) {
+      return true;
+    }
+    final createdAt = DateTime.tryParse(cleanCreatedAt)?.toUtc();
+    if (createdAt == null) {
+      return true;
+    }
+    final now = (nowUtc ?? DateTime.now()).toUtc();
+    if (now.difference(createdAt) >= sessionMaxAge) {
+      return true;
+    }
+    final jwtExp = parseJwtExpiryUtc(cleanToken);
+    if (jwtExp != null && !now.isBefore(jwtExp)) {
+      return true;
+    }
+    return false;
+  }
+
   Future<String?> _resolveToken(bool authenticated) async {
     if (!authenticated) return null;
     final token = await _storage.read(tokenStorageKey);
-    if (token == null || token.trim().isEmpty || token.startsWith('supabase:')) {
+    final createdAtIso = await _storage.read(sessionCreatedAtStorageKey);
+    if (isSessionExpired(
+      token: token,
+      createdAtIso: createdAtIso,
+      nowUtc: _nowUtc(),
+    )) {
       await clearSession();
       _unauthorizedController.add(null);
       throw ApiException(
-        'Your session has expired. Please sign in again.',
+        'Your 7-day session has expired. Please sign in again.',
         statusCode: 401,
       );
     }
-    return token.trim();
+    return token!.trim();
   }
 
   dynamic _decodeAndValidateResponse({
@@ -265,6 +329,12 @@ class ApiClient {
   Future<void> clearSession() async {
     await _storage.delete(tokenStorageKey);
     await _storage.delete(userStorageKey);
+    await _storage.delete(sessionCreatedAtStorageKey);
+    if (_onSessionCleared != null) {
+      try {
+        await _onSessionCleared();
+      } catch (_) {}
+    }
   }
 
   void dispose() {

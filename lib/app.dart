@@ -20,15 +20,24 @@ class PpgsAssetApp extends StatefulWidget {
   State<PpgsAssetApp> createState() => _PpgsAssetAppState();
 }
 
-class _PpgsAssetAppState extends State<PpgsAssetApp> {
+class _PpgsAssetAppState extends State<PpgsAssetApp> with WidgetsBindingObserver {
   late final GoRouter _router;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _router = createAppRouter(widget.services.authViewModel);
     widget.services.authViewModel.addListener(_onAuthChanged);
     unawaited(_syncInitialBind());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showSessionNoticeIfAny());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.services.authViewModel.verifySessionValidity());
+    }
   }
 
   Future<void> _syncInitialBind() async {
@@ -37,21 +46,28 @@ class _PpgsAssetAppState extends State<PpgsAssetApp> {
     await widget.services.updateService.checkForUpdates(silent: true);
   }
 
-  void _onAuthChanged() {
-    final authVm = widget.services.authViewModel;
-    unawaited(widget.services.syncService.bindUser(authVm.user));
-    if (authVm.consumeSessionExpiredNotice() && mounted) {
+  void _showSessionNoticeIfAny() {
+    if (!mounted) return;
+    final msg = widget.services.authViewModel.consumeSessionExpiredNoticeMessage();
+    if (msg != null) {
       AppToast.show(
         context,
         type: AppToastType.error,
         title: 'Session expired',
-        message: 'Please sign in again.',
+        message: msg,
       );
     }
   }
 
+  void _onAuthChanged() {
+    final authVm = widget.services.authViewModel;
+    unawaited(widget.services.syncService.bindUser(authVm.user));
+    _showSessionNoticeIfAny();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.services.authViewModel.removeListener(_onAuthChanged);
     _router.dispose();
     super.dispose();
@@ -80,7 +96,7 @@ class _PpgsAssetAppState extends State<PpgsAssetApp> {
           }
 
           return MaterialApp.router(
-            title: 'PPGS Asset Mobile',
+            title: 'PPGS Asset Management',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.light(),
             darkTheme: AppTheme.dark(),

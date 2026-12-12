@@ -18,65 +18,96 @@ class AssetRepository {
   final OfflineDatabase _offlineDb;
 
   Future<List<Asset>> fetchAllAssets(UserProfile user) async {
-    List<Asset> sourceAssets;
+    if (!canAccessInventoryRole(user.role)) {
+      return const <Asset>[];
+    }
+    if (isRoomScopedRole(user.role) && user.roomIds.isEmpty) {
+      await _offlineDb.clearEntityCaches();
+      return const <Asset>[];
+    }
+
+    List<Asset> allowedAssets;
     try {
-      final decoded = await _apiClient.getJson('/asset');
+      final queryParameters = isRoomScopedRole(user.role)
+          ? <String, String>{'roomIds': user.roomIds.join(',')}
+          : null;
+      final decoded = await _apiClient.getJson(
+        '/asset',
+        queryParameters: queryParameters,
+      );
       if (decoded is! List) {
         throw ApiException('The PPGS API returned invalid asset data.');
       }
 
-      sourceAssets = decoded
+      // Filter by role & room scope BEFORE persisting to local offline cache.
+      allowedAssets = decoded
           .whereType<Map<String, dynamic>>()
           .map(Asset.fromJson)
+          .where(
+            (asset) => canViewAssetForUser(
+              role: user.role,
+              assignedRoomIds: user.roomIds,
+              assetRoomId: asset.roomId,
+            ),
+          )
           .toList();
 
-      // Supabase / Express backend is the authoritative source of truth.
-      await _offlineDb.replaceCachedAssets(sourceAssets);
+      await _offlineDb.replaceCachedAssets(allowedAssets);
       await _offlineDb.setLastSyncedAt(DateTime.now().toUtc());
     } on ApiException catch (e) {
       if (!e.isNetworkError) rethrow;
-      sourceAssets = await _offlineDb.getCachedAssets();
+      final cached = await _offlineDb.getCachedAssets();
+      allowedAssets = cached
+          .where(
+            (asset) => canViewAssetForUser(
+              role: user.role,
+              assignedRoomIds: user.roomIds,
+              assetRoomId: asset.roomId,
+            ),
+          )
+          .toList();
     }
 
     final pendingStatuses = await _loadPendingStatusOverrides(user.id);
-    return sourceAssets
-        .map((asset) {
-          final pending = pendingStatuses[asset.id];
-          return pending != null ? asset.copyWith(status: pending) : asset;
-        })
-        .where(
-          (asset) => canViewAssetForUser(
-            role: user.role,
-            assignedRoomIds: user.roomIds,
-            assetRoomId: asset.roomId,
-          ),
-        )
-        .toList();
+    return allowedAssets.map((asset) {
+      final pending = pendingStatuses[asset.id];
+      return pending != null ? asset.copyWith(status: pending) : asset;
+    }).toList();
   }
 
   Future<Asset?> fetchAssetById(int id, UserProfile user) async {
-    if (id <= 0) return null;
+    if (id <= 0 || !canAccessInventoryRole(user.role)) return null;
+    if (isRoomScopedRole(user.role) && user.roomIds.isEmpty) return null;
+
     Asset? asset;
     try {
       final decoded = await _apiClient.getJson('/asset/$id');
       if (decoded is! Map<String, dynamic>) return null;
-      asset = Asset.fromJson(decoded);
+      final candidate = Asset.fromJson(decoded);
+      if (!canViewAssetForUser(
+        role: user.role,
+        assignedRoomIds: user.roomIds,
+        assetRoomId: candidate.roomId,
+      )) {
+        return null;
+      }
+      asset = candidate;
       await _offlineDb.upsertCachedAsset(asset);
     } on ApiException catch (e) {
       if (e.statusCode == 404 || e.statusCode == 403) return null;
       if (!e.isNetworkError) rethrow;
-      asset = await _offlineDb.getCachedAssetById(id);
+      final cached = await _offlineDb.getCachedAssetById(id);
+      if (cached != null &&
+          canViewAssetForUser(
+            role: user.role,
+            assignedRoomIds: user.roomIds,
+            assetRoomId: cached.roomId,
+          )) {
+        asset = cached;
+      }
     }
 
     if (asset == null) return null;
-    if (!canViewAssetForUser(
-      role: user.role,
-      assignedRoomIds: user.roomIds,
-      assetRoomId: asset.roomId,
-    )) {
-      return null;
-    }
-
     final pendingStatuses = await _loadPendingStatusOverrides(user.id);
     final pending = pendingStatuses[asset.id];
     return pending != null ? asset.copyWith(status: pending) : asset;
@@ -87,16 +118,34 @@ class AssetRepository {
     String scannedData,
     UserProfile user,
   ) async {
+    if (!canAccessInventoryRole(user.role)) return null;
+
     final parsed = parseScannedQrData(scannedData);
+
+    // Fast path when explicit numeric assetId is present (e.g. ?assetId=42).
+    if (parsed.assetId != null && parsed.assetId! > 0) {
+      final direct = await fetchAssetById(parsed.assetId!, user);
+      if (direct != null) {
+        if (parsed.assetCode == null ||
+            parsed.assetCode!.trim().isEmpty ||
+            _compact(direct.assetCode) == _compact(parsed.assetCode)) {
+          return direct;
+        }
+      }
+    }
+
     final allAssets = await fetchAllAssets(user);
     if (allAssets.isEmpty) return null;
 
     // 1. Exact match on explicit assetCode (?q=... / ?assetCode=...)
     if (parsed.assetCode != null && parsed.assetCode!.isNotEmpty) {
       final target = parsed.assetCode!.trim().toLowerCase();
+      final targetCompact = _compact(target);
       for (final asset in allAssets) {
-        if ((asset.assetCode ?? '').trim().toLowerCase() == target) {
-          return (await _tryEnrichAsset(asset, user));
+        final code = (asset.assetCode ?? '').trim().toLowerCase();
+        if (code == target ||
+            (targetCompact.isNotEmpty && _compact(code) == targetCompact)) {
+          return _tryEnrichAsset(asset, user);
         }
       }
     }
@@ -105,7 +154,7 @@ class AssetRepository {
     if (parsed.assetId != null && parsed.assetId! > 0) {
       for (final asset in allAssets) {
         if (asset.id == parsed.assetId) {
-          return (await _tryEnrichAsset(asset, user));
+          return _tryEnrichAsset(asset, user);
         }
       }
     }
@@ -115,16 +164,21 @@ class AssetRepository {
       final clean = code.trim();
       if (clean.isEmpty) continue;
       final lower = clean.toLowerCase();
+      final compact = _compact(lower);
 
       for (final asset in allAssets) {
-        if ((asset.assetCode ?? '').trim().toLowerCase() == lower) {
-          return (await _tryEnrichAsset(asset, user));
+        final aCode = (asset.assetCode ?? '').trim().toLowerCase();
+        if (aCode == lower ||
+            (compact.isNotEmpty && _compact(aCode) == compact)) {
+          return _tryEnrichAsset(asset, user);
         }
       }
 
       for (final asset in allAssets) {
-        if ((asset.serialNumber ?? '').trim().toLowerCase() == lower) {
-          return (await _tryEnrichAsset(asset, user));
+        final serial = (asset.serialNumber ?? '').trim().toLowerCase();
+        if (serial == lower ||
+            (compact.isNotEmpty && _compact(serial) == compact)) {
+          return _tryEnrichAsset(asset, user);
         }
       }
 
@@ -132,31 +186,157 @@ class AssetRepository {
       if (numId != null && numId > 0) {
         for (final asset in allAssets) {
           if (asset.id == numId) {
-            return (await _tryEnrichAsset(asset, user));
+            return _tryEnrichAsset(asset, user);
           }
         }
       }
     }
 
-    // 4. Fallback partial substring match
+    // 4. Multi-token partial substring match
     for (final code in parsed.candidateCodes) {
-      final query = code.trim().toLowerCase();
-      if (query.isEmpty) continue;
+      final tokens = code
+          .trim()
+          .toLowerCase()
+          .split(RegExp(r'\s+'))
+          .where((t) => t.isNotEmpty)
+          .toList();
+      if (tokens.isEmpty) continue;
+
       for (final asset in allAssets) {
-        final searchable = [
+        final corpus = [
           asset.name,
           asset.assetCode,
           asset.serialNumber,
           asset.brand,
           asset.location,
+          asset.roomName,
           asset.id.toString(),
-        ];
-        if (searchable.any((v) => (v ?? '').toLowerCase().contains(query))) {
-          return (await _tryEnrichAsset(asset, user));
+        ].whereType<String>().join(' ').toLowerCase();
+        final compactCorpus = _compact(corpus);
+
+        final allTokensMatch = tokens.every((token) {
+          final compactToken = _compact(token);
+          return corpus.contains(token) ||
+              (compactToken.isNotEmpty && compactCorpus.contains(compactToken));
+        });
+        if (allTokensMatch) {
+          return _tryEnrichAsset(asset, user);
         }
       }
     }
 
+    return null;
+  }
+
+  /// Resolves a single asset for repair reporting.
+  /// Teachers can resolve a single asset by exact QR/code without browsing
+  /// inventory, and receive a redacted model stripping financial/spec data.
+  Future<Asset?> lookupSingleAssetForRepair(
+    String rawInput,
+    UserProfile user,
+  ) async {
+    if (!canSubmitRepairRequestRole(user.role)) return null;
+
+    if (canAccessInventoryRole(user.role)) {
+      return fetchAssetByTagOrId(rawInput, user);
+    }
+
+    // Teacher single-asset lookup path: never writes to cached_assets.
+    final parsed = parseScannedQrData(rawInput);
+    Asset? matched;
+
+    if (parsed.assetId != null && parsed.assetId! > 0) {
+      try {
+        final decoded = await _apiClient.getJson('/asset/${parsed.assetId}');
+        if (decoded is Map<String, dynamic>) {
+          matched = Asset.fromJson(decoded);
+        }
+      } on ApiException catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 403 && !e.isNetworkError) {
+          rethrow;
+        }
+      }
+    }
+
+    if (matched == null) {
+      final queryTerm = (parsed.assetCode?.trim().isNotEmpty == true
+              ? parsed.assetCode!
+              : (parsed.candidateCodes.isNotEmpty
+                  ? parsed.candidateCodes.first
+                  : rawInput.trim()))
+          .trim();
+      if (queryTerm.isEmpty) return null;
+
+      try {
+        final decoded = await _apiClient.getJson(
+          '/asset',
+          queryParameters: {'q': queryTerm},
+        );
+        if (decoded is List) {
+          final candidates = decoded
+              .whereType<Map<String, dynamic>>()
+              .map(Asset.fromJson)
+              .toList();
+          matched = _findExactAssetMatch(candidates, parsed);
+        }
+      } on ApiException catch (e) {
+        if (e.statusCode != 404 && e.statusCode != 403 && !e.isNetworkError) {
+          rethrow;
+        }
+      }
+    }
+
+    if (matched == null) return null;
+    if (!canLookupAssetForRepair(
+      role: user.role,
+      assignedRoomIds: user.roomIds,
+      assetRoomId: matched.roomId,
+    )) {
+      return null;
+    }
+
+    // Redact financial, warranty, supplier, and specification details for teachers.
+    return Asset(
+      id: matched.id,
+      assetCode: matched.assetCode,
+      name: matched.name,
+      brand: matched.brand,
+      roomId: matched.roomId,
+      roomName: matched.roomName,
+      floorName: matched.floorName,
+      buildingName: matched.buildingName,
+      location: matched.location,
+    );
+  }
+
+  Asset? _findExactAssetMatch(List<Asset> candidates, ParsedQrData parsed) {
+    if (parsed.assetCode != null && parsed.assetCode!.isNotEmpty) {
+      final target = parsed.assetCode!.trim().toLowerCase();
+      final targetCompact = _compact(target);
+      for (final asset in candidates) {
+        final code = (asset.assetCode ?? '').trim().toLowerCase();
+        if (code == target ||
+            (targetCompact.isNotEmpty && _compact(code) == targetCompact)) {
+          return asset;
+        }
+      }
+    }
+
+    for (final code in parsed.candidateCodes) {
+      final lower = code.trim().toLowerCase();
+      final compact = _compact(lower);
+      for (final asset in candidates) {
+        final aCode = (asset.assetCode ?? '').trim().toLowerCase();
+        final serial = (asset.serialNumber ?? '').trim().toLowerCase();
+        if (aCode == lower ||
+            serial == lower ||
+            asset.id.toString() == lower ||
+            (compact.isNotEmpty &&
+                (_compact(aCode) == compact || _compact(serial) == compact))) {
+          return asset;
+        }
+      }
+    }
     return null;
   }
 
@@ -176,9 +356,20 @@ class AssetRepository {
     String? fallbackFloorName,
     required UserProfile user,
   }) async {
+    if (!canViewRoomForUser(
+      role: user.role,
+      assignedRoomIds: user.roomIds,
+      roomId: roomId,
+    )) {
+      throw ApiException(
+        'Access denied. This room is outside your assigned location.',
+        statusCode: 403,
+      );
+    }
+
     final results = await Future.wait([
       fetchAllAssets(user),
-      fetchRooms().catchError((_) => const <Room>[]),
+      fetchRooms(user).catchError((_) => const <Room>[]),
     ]);
 
     final allAssets = results[0] as List<Asset>;
@@ -276,7 +467,7 @@ class AssetRepository {
     return verified;
   }
 
-  /// Updates asset status online, or queues it in SQLite `sync_outbox` if offline.
+  /// Updates asset status online, or queues it in local `sync_outbox` if offline.
   Future<({Asset asset, bool queuedOffline})> updateAssetStatus({
     required int assetId,
     required String newStatus,
@@ -328,7 +519,25 @@ class AssetRepository {
     }
   }
 
-  Future<List<String>> fetchCategories() async {
+  Future<List<String>> fetchCategories(
+    UserProfile user, {
+    List<Asset>? scopedAssets,
+  }) async {
+    if (!canAccessInventoryRole(user.role)) {
+      return const ['All'];
+    }
+
+    if (isRoomScopedRole(user.role)) {
+      final assets = scopedAssets ?? await fetchAllAssets(user);
+      final names = assets
+          .map((a) => (a.categoryName ?? '').trim())
+          .where((name) => name.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+      return ['All', ...names];
+    }
+
     try {
       final decoded = await _apiClient.getJson('/category');
       if (decoded is! List) return defaultAssetCategories;
@@ -354,7 +563,26 @@ class AssetRepository {
     }
   }
 
-  Future<List<Room>> fetchRooms() async {
+  Future<List<Room>> fetchRooms(
+    UserProfile user, {
+    bool forRepair = false,
+  }) async {
+    bool allowRoom(int roomId) => forRepair
+        ? canSelectRepairRoomForUser(
+            role: user.role,
+            assignedRoomIds: user.roomIds,
+            roomId: roomId,
+          )
+        : canViewRoomForUser(
+            role: user.role,
+            assignedRoomIds: user.roomIds,
+            roomId: roomId,
+          );
+
+    if (isRoomScopedRole(user.role) && user.roomIds.isEmpty) {
+      return const <Room>[];
+    }
+
     try {
       final decoded = await _apiClient.getJson('/room');
       if (decoded is! List) {
@@ -363,13 +591,16 @@ class AssetRepository {
       final rooms = decoded
           .whereType<Map<String, dynamic>>()
           .map(Room.fromJson)
-          .where((r) => r.id > 0 && r.name.isNotEmpty)
+          .where((r) => r.id > 0 && r.name.isNotEmpty && allowRoom(r.id))
           .toList();
-      await _offlineDb.replaceCachedRooms(rooms);
+      if (!isTeacherRole(user.role)) {
+        await _offlineDb.replaceCachedRooms(rooms);
+      }
       return rooms;
     } on ApiException catch (e) {
       if (!e.isNetworkError) rethrow;
-      return _offlineDb.getCachedRooms();
+      final cached = await _offlineDb.getCachedRooms();
+      return cached.where((r) => allowRoom(r.id)).toList();
     }
   }
 
@@ -399,4 +630,7 @@ class AssetRepository {
     }
     return map;
   }
+
+  static String _compact(String? value) =>
+      (value ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 }

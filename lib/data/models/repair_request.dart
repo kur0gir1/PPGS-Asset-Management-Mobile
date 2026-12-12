@@ -99,3 +99,36 @@ class RepairRequestRecord {
   final String? roomName;
   final String? buildingName;
 }
+
+class RepairReportsSummary {
+  const RepairReportsSummary({
+    this.total = 0,
+    this.pendingCount = 0,
+    this.activeCount = 0,
+    this.completedCount = 0,
+    this.condemnedCount = 0,
+    this.flagged30Count = 0,
+  });
+
+  static const RepairReportsSummary empty = RepairReportsSummary();
+
+  factory RepairReportsSummary.fromJson(Map<String, dynamic> json) {
+    int toInt(Object? v) =>
+        v is int ? v : (v is num ? v.toInt() : int.tryParse('$v') ?? 0);
+    return RepairReportsSummary(
+      total: toInt(json['total']),
+      pendingCount: toInt(json['pending_count']),
+      activeCount: toInt(json['active_count']),
+      completedCount: toInt(json['completed_count']),
+      condemnedCount: toInt(json['condemned_count']),
+      flagged30Count: toInt(json['flagged_30_count']),
+    );
+  }
+
+  final int total;
+  final int pendingCount;
+  final int activeCount;
+  final int completedCount;
+  final int condemnedCount;
+  final int flagged30Count;
+}

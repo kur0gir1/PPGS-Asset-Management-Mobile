@@ -74,7 +74,16 @@ bool isTeacherRole(String? role) => normalizeRole(role) == UserRole.teacher;
 
 bool isReadOnlyRole(String? role) => isStudentAssistantRole(role);
 
-bool canAccessInventoryRole(String? role) => !isTeacherRole(role);
+bool isRoomScopedRole(String? role) => normalizeRole(role) == UserRole.office;
+
+/// Explicit allowlist for inventory browsing (blocks `teacher` and unknown roles).
+bool canAccessInventoryRole(String? role) {
+  final r = normalizeRole(role);
+  return r == UserRole.admin ||
+      r == UserRole.staff ||
+      r == UserRole.office ||
+      r == UserRole.studentAssistant;
+}
 
 /// Mirrors backend `POST /api/notification` role guard (blocks Student Assistant).
 bool canSubmitRepairRequestRole(String? role) {
@@ -83,6 +92,60 @@ bool canSubmitRepairRequestRole(String? role) {
       r == UserRole.staff ||
       r == UserRole.office ||
       r == UserRole.teacher;
+}
+
+bool canBrowseRepairAssetPicker(String? role) {
+  final r = normalizeRole(role);
+  return r == UserRole.admin || r == UserRole.staff || r == UserRole.office;
+}
+
+bool canViewRoomForUser({
+  required String? role,
+  required List<int> assignedRoomIds,
+  required int? roomId,
+}) {
+  if (roomId == null || roomId <= 0) return false;
+  final r = normalizeRole(role);
+  if (r == UserRole.admin ||
+      r == UserRole.staff ||
+      r == UserRole.studentAssistant) {
+    return true;
+  }
+  if (r == UserRole.office) {
+    return assignedRoomIds.contains(roomId);
+  }
+  return false;
+}
+
+bool canSelectRepairRoomForUser({
+  required String? role,
+  required List<int> assignedRoomIds,
+  required int? roomId,
+}) {
+  if (roomId == null || roomId <= 0) return false;
+  final r = normalizeRole(role);
+  if (r == UserRole.admin || r == UserRole.staff || r == UserRole.teacher) {
+    return true;
+  }
+  if (r == UserRole.office) {
+    return assignedRoomIds.contains(roomId);
+  }
+  return false;
+}
+
+bool canLookupAssetForRepair({
+  required String? role,
+  required List<int> assignedRoomIds,
+  int? assetRoomId,
+}) {
+  final r = normalizeRole(role);
+  if (r == UserRole.admin || r == UserRole.staff || r == UserRole.teacher) {
+    return true;
+  }
+  if (r == UserRole.office && assetRoomId != null) {
+    return assignedRoomIds.contains(assetRoomId);
+  }
+  return false;
 }
 
 bool canViewAssetForUser({

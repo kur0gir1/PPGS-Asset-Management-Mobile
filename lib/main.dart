@@ -27,8 +27,12 @@ Future<void> main() async {
 
   final config = AppConfig.fromEnvironment();
   final storage = FlutterSecureStorageService();
-  final offlineDb = await OfflineDatabase.open();
-  final apiClient = ApiClient(config: config, storage: storage);
+  final offlineDb = await OfflineDatabase.open(webStorage: storage);
+  final apiClient = ApiClient(
+    config: config,
+    storage: storage,
+    onSessionCleared: offlineDb.clearEntityCaches,
+  );
   final supabaseRpc = SupabaseRpcService(config: config);
   const pdfReportService = PdfReportService();
 

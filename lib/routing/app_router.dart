@@ -37,13 +37,15 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
       }
 
       final loc = state.matchedLocation;
-      final isAuthed = authViewModel.isAuthenticated;
+      final user = authViewModel.user;
+      final role = user?.role;
+      final isAuthed =
+          authViewModel.isAuthenticated && normalizeRole(role).isNotEmpty;
 
       if (!isAuthed) {
         return loc == '/login' ? null : '/login';
       }
 
-      final role = authViewModel.user?.role;
       if (loc == '/login' || loc == '/') {
         return isTeacherRole(role) ? '/repair' : '/home';
       }
@@ -51,6 +53,22 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
       if (isTeacherRole(role)) {
         if (loc != '/repair' && loc != '/repair/scan' && loc != '/settings') {
           return '/repair';
+        }
+      }
+
+      if (!canAccessInventoryRole(role) &&
+          (loc == '/home' ||
+              loc == '/scanner' ||
+              loc.startsWith('/catalog') ||
+              loc.startsWith('/asset/') ||
+              loc.startsWith('/room/'))) {
+        return canSubmitRepairRequestRole(role) ? '/repair' : '/login';
+      }
+
+      if (isRoomScopedRole(role) && loc.startsWith('/room/')) {
+        final roomId = int.tryParse(state.pathParameters['id'] ?? '');
+        if (roomId == null || !user!.roomIds.contains(roomId)) {
+          return '/home';
         }
       }
 
@@ -94,6 +112,7 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
                 path: '/catalog',
                 builder: (context, state) => CatalogScreen(
                   initialCategory: state.uri.queryParameters['category'],
+                  initialStatus: state.uri.queryParameters['status'],
                 ),
               ),
             ],
@@ -125,6 +144,10 @@ GoRouter createAppRouter(AuthViewModel authViewModel) {
         builder: (context, state) => ScannerScreen(
           initialRoomId: int.tryParse(state.pathParameters['id'] ?? ''),
         ),
+      ),
+      GoRoute(
+        path: '/catalog/scan',
+        builder: (context, state) => const QrLookupScannerPage(),
       ),
       GoRoute(
         path: '/repair/scan',

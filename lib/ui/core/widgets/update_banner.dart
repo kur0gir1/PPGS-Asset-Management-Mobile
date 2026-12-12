@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -108,8 +106,9 @@ Future<void> showUpdateDialog(
         if (update == null) {
           return const SizedBox.shrink();
         }
-        final isAndroidApk =
-            !kIsWeb && Platform.isAndroid && update.apkDownloadUrl != null;
+        final isAndroidApk = !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            update.apkDownloadUrl != null;
         final sizeMb = update.apkSizeBytes != null
             ? ' (${(update.apkSizeBytes! / (1024 * 1024)).toStringAsFixed(1)} MB)'
             : '';

@@ -5,10 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/constants/asset_status.dart';
+import '../../../../core/constants/roles.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../data/models/asset.dart';
+import '../../../../data/models/user_profile.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/unified_top_nav.dart';
+import '../../auth/view_models/auth_view_model.dart';
 import '../view_models/scanner_view_model.dart';
 import 'room_inventory_sheet.dart';
 import 'scanned_asset_sheet.dart';
@@ -40,11 +44,50 @@ class ScannerScreen extends StatefulWidget {
 class _ScannerScreenState extends State<ScannerScreen>
     with WidgetsBindingObserver {
   ScannerViewModel? _vm;
+  AuthViewModel? _authVm;
+  String _boundUserScopeKey = '';
   late final MobileScannerController _scannerController;
   GoRouter? _router;
   bool _modalOpen = false;
   bool _appResumed = true;
   bool _cameraRunning = false;
+
+  String _scopeKeyFor(UserProfile? user) {
+    if (user == null) return '';
+    return '${user.id}:${normalizeRole(user.role)}:${user.roomIds.join(',')}';
+  }
+
+  void _onAuthChanged() {
+    final user = _authVm?.user;
+    final nextKey = _scopeKeyFor(user);
+    if (nextKey == _boundUserScopeKey) return;
+    _boundUserScopeKey = nextKey;
+    _vm?.resetScan();
+    if (widget.initialRoomId != null &&
+        widget.initialRoomId! > 0 &&
+        user != null &&
+        canAccessInventoryRole(user.role)) {
+      unawaited(_loadInitialRoom(user));
+    }
+  }
+
+  Future<void> _loadInitialRoom(UserProfile user) async {
+    final vm = _vm;
+    final roomId = widget.initialRoomId;
+    if (vm == null || roomId == null || roomId <= 0) return;
+    final res = await vm.loadRoomById(roomId, user);
+    if (!mounted) return;
+    if (res.openModal) {
+      _openResultModal();
+    } else if (res.error != null) {
+      AppToast.show(
+        context,
+        type: AppToastType.error,
+        title: 'Room load error',
+        message: res.error!,
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -66,6 +109,12 @@ class _ScannerScreenState extends State<ScannerScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final services = AppScope.of(context);
+    if (_authVm != services.authViewModel) {
+      _authVm?.removeListener(_onAuthChanged);
+      _authVm = services.authViewModel;
+      _authVm!.addListener(_onAuthChanged);
+    }
     final router = GoRouter.of(context);
     if (!identical(_router, router)) {
       _router?.routerDelegate.removeListener(_onRouteChanged);
@@ -74,30 +123,21 @@ class _ScannerScreenState extends State<ScannerScreen>
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncCameraState());
     }
     if (_vm == null) {
-      final services = AppScope.of(context);
       _vm = ScannerViewModel(
         assetRepository: services.assetRepository,
         pdfReportService: services.pdfReportService,
       );
-      if (widget.initialRoomId != null && widget.initialRoomId! > 0) {
-        final user = services.authViewModel.user;
-        if (user != null) {
-          WidgetsBinding.instance.addPostFrameCallback((_) async {
-            final res = await _vm!.loadRoomById(widget.initialRoomId!, user);
-            if (!mounted) return;
-            if (res.openModal) {
-              _openResultModal();
-            } else if (res.error != null) {
-              AppToast.show(
-                context,
-                type: AppToastType.error,
-                title: 'Room load error',
-                message: res.error!,
-              );
-            }
-          });
-        }
+      final user = services.authViewModel.user;
+      _boundUserScopeKey = _scopeKeyFor(user);
+      if (widget.initialRoomId != null &&
+          widget.initialRoomId! > 0 &&
+          user != null &&
+          canAccessInventoryRole(user.role)) {
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => _loadInitialRoom(user));
       }
+    } else {
+      _onAuthChanged();
     }
   }
 
@@ -134,6 +174,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _authVm?.removeListener(_onAuthChanged);
     _router?.routerDelegate.removeListener(_onRouteChanged);
     _cameraRunning = false;
     unawaited(_scannerController.stop());
@@ -305,7 +346,9 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _handleExportPdf() async {
-    final err = await _vm!.exportFoundAssetPdf();
+    final user = AppScope.of(context).authViewModel.user;
+    if (user == null) return;
+    final err = await _vm!.exportFoundAssetPdf(user);
     if (!mounted) return;
     if (err != null) {
       AppToast.show(
@@ -317,6 +360,85 @@ class _ScannerScreenState extends State<ScannerScreen>
     }
   }
 
+  Future<void> _openManualLookupSheet() async {
+    final vm = _vm;
+    final user = AppScope.of(context).authViewModel.user;
+    if (vm == null || user == null) return;
+
+    final controller = TextEditingController();
+    final semantic = context.semanticColors;
+
+    final rawCode = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: semantic.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          18,
+          18,
+          18,
+          MediaQuery.viewInsetsOf(sheetCtx).bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Manual Asset or Room Lookup',
+              style: TextStyle(
+                color: semantic.foreground,
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Enter an asset tag (AC-0001 or ac0001), ID, serial, or QR link.',
+              style: TextStyle(color: semantic.mutedInk, fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (value) =>
+                  Navigator.of(sheetCtx).pop(value.trim()),
+              decoration: const InputDecoration(
+                hintText: 'e.g. AC-0001, room:12, or asset QR URL',
+                prefixIcon: Icon(Icons.qr_code_rounded),
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: () =>
+                  Navigator.of(sheetCtx).pop(controller.text.trim()),
+              icon: const Icon(Icons.search_rounded),
+              label: const Text('Lookup Asset / Room'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+
+    if (!mounted || rawCode == null || rawCode.isEmpty) return;
+    final result = await vm.handleScannedCode(rawCode, user);
+    if (!mounted) return;
+    if (result.openModal) {
+      await _openResultModal();
+    } else if (result.error != null) {
+      AppToast.show(
+        context,
+        type: AppToastType.error,
+        title: 'Lookup failed',
+        message: result.error!,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final semantic = context.semanticColors;
@@ -324,6 +446,32 @@ class _ScannerScreenState extends State<ScannerScreen>
 
     return Scaffold(
       backgroundColor: Colors.black,
+      appBar: UnifiedTopNavBar(
+        title: 'QR Scanner',
+        subtitle: 'Asset & Room Lookup',
+        showBackButton: widget.initialRoomId != null,
+        showSyncIndicator: false,
+        actions: [
+          TopNavActionButton(
+            icon: Icons.keyboard_alt_outlined,
+            tooltip: 'Manual code lookup',
+            onPressed: _openManualLookupSheet,
+          ),
+          ValueListenableBuilder<MobileScannerState>(
+            valueListenable: _scannerController,
+            builder: (context, state, _) {
+              final torchOn = state.torchState == TorchState.on;
+              return TopNavActionButton(
+                icon:
+                    torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
+                tooltip: torchOn ? 'Turn flashlight off' : 'Turn flashlight on',
+                isActive: torchOn,
+                onPressed: () => _scannerController.toggleTorch(),
+              );
+            },
+          ),
+        ],
+      ),
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -337,74 +485,6 @@ class _ScannerScreenState extends State<ScannerScreen>
                 onRetry: () => _scannerController.start(),
               );
             },
-          ),
-
-          // Top bar
-          SafeArea(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xAD000000),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: const Color(0x38FFFFFF)),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.circle,
-                            size: 10,
-                            color: Color(0xFF34C759),
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'PPGS QR SCANNER',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    ValueListenableBuilder<MobileScannerState>(
-                      valueListenable: _scannerController,
-                      builder: (context, state, _) {
-                        final torchOn = state.torchState == TorchState.on;
-                        return IconButton.filled(
-                          tooltip: torchOn
-                              ? 'Turn flashlight off'
-                              : 'Turn flashlight on',
-                          style: IconButton.styleFrom(
-                            backgroundColor: const Color(0xAD000000),
-                            foregroundColor:
-                                torchOn ? const Color(0xFFFFD60A) : Colors.white,
-                          ),
-                          onPressed: () => _scannerController.toggleTorch(),
-                          icon: Icon(
-                            torchOn
-                                ? Icons.flash_on_rounded
-                                : Icons.flash_off_rounded,
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
           ),
 
           // Viewfinder Overlay

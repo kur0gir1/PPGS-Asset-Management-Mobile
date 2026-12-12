@@ -94,6 +94,10 @@ void main() {
   test('student_assistant is blocked from submitting repair requests', () async {
     final storage = _InMemoryStorage();
     await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
     final offlineDb = await OfflineDatabase.open(
       factory: databaseFactoryFfi,
       dbPath: inMemoryDatabasePath,
@@ -125,6 +129,10 @@ void main() {
       () async {
     final storage = _InMemoryStorage();
     await storage.write(ApiClient.tokenStorageKey, 'jwt-token');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
     final offlineDb = await OfflineDatabase.open(
       factory: databaseFactoryFfi,
       dbPath: inMemoryDatabasePath,

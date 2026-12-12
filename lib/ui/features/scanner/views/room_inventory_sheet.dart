@@ -180,6 +180,43 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
                       : null,
                 ),
               ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final option in [
+                      (value: 'all', label: 'All'),
+                      for (final opt in assetStatusOptions)
+                        (value: opt.value, label: opt.label),
+                    ]) ...[
+                      ChoiceChip(
+                        label: Text(option.label),
+                        selected: vm.roomStatusFilter == option.value,
+                        onSelected: (_) => vm.setRoomStatusFilter(option.value),
+                        selectedColor: semantic.primary,
+                        backgroundColor: semantic.card,
+                        side: BorderSide(
+                          color: vm.roomStatusFilter == option.value
+                              ? semantic.primary
+                              : semantic.divider,
+                        ),
+                        labelStyle: TextStyle(
+                          color: vm.roomStatusFilter == option.value
+                              ? semantic.onPrimary
+                              : semantic.secondaryInk,
+                          fontSize: 12.5,
+                          fontWeight: vm.roomStatusFilter == option.value
+                              ? FontWeight.w700
+                              : FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
               const SizedBox(height: 14),
 
               if (filtered.isEmpty)

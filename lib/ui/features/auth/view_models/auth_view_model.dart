@@ -15,7 +15,10 @@ class AuthViewModel extends ChangeNotifier {
     _unauthorizedSub = _apiClient.onUnauthorized.listen((_) {
       if (_user != null) {
         _user = null;
+        _sessionExpiresAt = null;
         _sessionExpiredNotice = true;
+        _sessionExpiredMessage =
+            'Your session has expired. Please sign in again.';
         notifyListeners();
       }
     });
@@ -27,6 +30,9 @@ class AuthViewModel extends ChangeNotifier {
 
   UserProfile? _user;
   UserProfile? get user => _user;
+
+  DateTime? _sessionExpiresAt;
+  DateTime? get sessionExpiresAt => _sessionExpiresAt;
 
   bool get isAuthenticated => _user != null;
 
@@ -40,21 +46,84 @@ class AuthViewModel extends ChangeNotifier {
   String? get error => _error;
 
   bool _sessionExpiredNotice = false;
-  bool consumeSessionExpiredNotice() {
-    final flag = _sessionExpiredNotice;
+  String? _sessionExpiredMessage;
+
+  String? consumeSessionExpiredNoticeMessage() {
+    if (!_sessionExpiredNotice) return null;
     _sessionExpiredNotice = false;
-    return flag;
+    final msg = _sessionExpiredMessage ??
+        'Your 7-day session has expired. Please sign in again.';
+    _sessionExpiredMessage = null;
+    return msg;
   }
+
+  bool consumeSessionExpiredNotice() =>
+      consumeSessionExpiredNoticeMessage() != null;
 
   Future<void> bootstrap() async {
     _isBootstrapping = true;
     notifyListeners();
     try {
-      _user = await _authRepository.restoreSession();
+      final restored = await _authRepository.restoreSession();
+      _user = restored.user;
+      _sessionExpiresAt = restored.sessionExpiresAt;
+      if (restored.expired) {
+        _sessionExpiredNotice = true;
+        _sessionExpiredMessage =
+            'Your 7-day session expired. Please sign in again.';
+      }
     } finally {
       _isBootstrapping = false;
       notifyListeners();
     }
+
+    if (_user != null) {
+      unawaited(refreshUserPermissions());
+    }
+  }
+
+  Future<void> refreshUserPermissions() async {
+    final current = _user;
+    if (current == null) return;
+    final refreshed = await _authRepository.refreshCurrentUser(current);
+    if (refreshed == null) {
+      if (_user != null) {
+        _user = null;
+        _sessionExpiresAt = null;
+        _sessionExpiredNotice = true;
+        _sessionExpiredMessage =
+            'Your session has expired. Please sign in again.';
+        notifyListeners();
+      }
+      return;
+    }
+    if (_user != null && _profileScopeChanged(_user!, refreshed)) {
+      _user = refreshed;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> verifySessionValidity() async {
+    if (_user == null) return false;
+    final expired = await _authRepository.isActiveSessionExpired();
+    if (!expired) return true;
+    await _authRepository.logout();
+    _user = null;
+    _sessionExpiresAt = null;
+    _sessionExpiredNotice = true;
+    _sessionExpiredMessage =
+        'Your 7-day session has expired. Please sign in again.';
+    notifyListeners();
+    return false;
+  }
+
+  static bool _profileScopeChanged(UserProfile a, UserProfile b) {
+    if (a.normalizedRole != b.normalizedRole) return true;
+    if (a.roomIds.length != b.roomIds.length) return true;
+    for (var i = 0; i < a.roomIds.length; i++) {
+      if (a.roomIds[i] != b.roomIds[i]) return true;
+    }
+    return a.displayName != b.displayName;
   }
 
   Future<({bool success, String? error})> login({
@@ -66,11 +135,14 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final loggedIn = await _authRepository.login(
+      final res = await _authRepository.login(
         username: username,
         password: password,
       );
-      _user = loggedIn;
+      _user = res.user;
+      _sessionExpiresAt = res.sessionExpiresAt;
+      _sessionExpiredNotice = false;
+      _sessionExpiredMessage = null;
       return (success: true, error: null);
     } catch (err) {
       final message = err.toString();
@@ -115,6 +187,7 @@ class AuthViewModel extends ChangeNotifier {
   Future<void> logout() async {
     await _authRepository.logout();
     _user = null;
+    _sessionExpiresAt = null;
     _error = null;
     notifyListeners();
   }

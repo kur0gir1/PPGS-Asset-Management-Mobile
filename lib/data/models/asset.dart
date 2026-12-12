@@ -13,6 +13,56 @@ class AssetSpecification {
       };
 }
 
+class AssetMovementRecord {
+  const AssetMovementRecord({
+    this.fromLocation,
+    this.toLocation,
+    this.movementType,
+    this.date,
+    this.notes,
+    this.performedBy,
+  });
+
+  factory AssetMovementRecord.fromJson(Map<String, dynamic> json) {
+    return AssetMovementRecord(
+      fromLocation: Asset._nonEmpty(json['from_location']) ??
+          Asset._nonEmpty(json['from_room_name']) ??
+          Asset._nonEmpty(json['from_room']),
+      toLocation: Asset._nonEmpty(json['to_location']) ??
+          Asset._nonEmpty(json['to_room_name']) ??
+          Asset._nonEmpty(json['to_room']),
+      movementType: Asset._nonEmpty(json['movement_type']) ??
+          Asset._nonEmpty(json['action']) ??
+          Asset._nonEmpty(json['type']),
+      date: Asset._nonEmpty(json['movement_date']) ??
+          Asset._nonEmpty(json['date']) ??
+          Asset._nonEmpty(json['created_at']),
+      notes: Asset._nonEmpty(json['notes']) ??
+          Asset._nonEmpty(json['remarks']) ??
+          Asset._nonEmpty(json['reason']),
+      performedBy: Asset._nonEmpty(json['performed_by_name']) ??
+          Asset._nonEmpty(json['performed_by']) ??
+          Asset._nonEmpty(json['user_name']),
+    );
+  }
+
+  final String? fromLocation;
+  final String? toLocation;
+  final String? movementType;
+  final String? date;
+  final String? notes;
+  final String? performedBy;
+
+  Map<String, dynamic> toJson() => {
+        'from_location': fromLocation,
+        'to_location': toLocation,
+        'movement_type': movementType,
+        'date': date,
+        'notes': notes,
+        'performed_by': performedBy,
+      };
+}
+
 class Asset {
   const Asset({
     required this.id,
@@ -21,7 +71,9 @@ class Asset {
     this.name,
     this.subcategory,
     this.brand,
+    this.model,
     this.serialNumber,
+    this.condition,
     this.description,
     this.price,
     this.quantity,
@@ -30,10 +82,12 @@ class Asset {
     this.categoryName,
     this.roomId,
     this.roomName,
+    this.roomCode,
     this.floorId,
     this.floorName,
     this.buildingId,
     this.buildingName,
+    this.buildingShortcut,
     this.supplierId,
     this.supplierName,
     this.datePurchased,
@@ -42,7 +96,10 @@ class Asset {
     this.warrantyEndDate,
     this.warrantyProvider,
     this.assetImage,
+    this.encodedByName,
+    this.createdAt,
     this.specifications = const [],
+    this.movementHistory = const [],
     this.cumulativeRepairCost = 0,
     this.exceedsReplacementThreshold = false,
     this.location,
@@ -55,12 +112,16 @@ class Asset {
 
     final buildingName = _nonEmpty(json['building_name']) ??
         _nonEmpty(currentRoom['building_name']);
+    final buildingShortcut = _nonEmpty(json['building_shortcut']) ??
+        _nonEmpty(currentRoom['building_shortcut']);
     final floorName = _nonEmpty(json['floor_name']) ??
         _nonEmpty(currentRoom['floor_name']) ??
         _nonEmpty(currentRoom['floor_number']);
     final roomName = _nonEmpty(json['room_name']) ??
         _nonEmpty(currentRoom['room_name']) ??
         _nonEmpty(currentRoom['name']);
+    final roomCode =
+        _nonEmpty(json['room_code']) ?? _nonEmpty(currentRoom['room_code']);
 
     final computedLocation = _nonEmpty(json['location']) ??
         [
@@ -83,7 +144,10 @@ class Asset {
       name: _nonEmpty(json['name']) ?? _nonEmpty(json['asset_code']),
       subcategory: _nonEmpty(json['subcategory']),
       brand: _nonEmpty(json['brand']),
+      model: _nonEmpty(json['model']) ?? _nonEmpty(json['model_number']),
       serialNumber: _nonEmpty(json['serial_number']),
+      condition:
+          _nonEmpty(json['condition']) ?? _nonEmpty(json['asset_condition']),
       description: _nonEmpty(json['description']),
       price: _toDouble(json['price']),
       quantity: _toInt(json['quantity']),
@@ -94,10 +158,12 @@ class Asset {
           _nonEmpty(categoryNested['name']),
       roomId: _toInt(json['room_id']) ?? _toInt(currentRoom['id']),
       roomName: roomName,
+      roomCode: roomCode,
       floorId: _toInt(json['floor_id']),
       floorName: floorName,
       buildingId: _toInt(json['building_id']),
       buildingName: buildingName,
+      buildingShortcut: buildingShortcut,
       supplierId: _toInt(json['supplier_id']),
       supplierName:
           _nonEmpty(json['supplier_name']) ?? _nonEmpty(supplierNested['name']),
@@ -107,7 +173,13 @@ class Asset {
       warrantyEndDate: _nonEmpty(json['warranty_end_date']),
       warrantyProvider: _nonEmpty(json['warranty_provider']),
       assetImage: _nonEmpty(json['asset_image']),
+      encodedByName: _nonEmpty(json['encoded_by_name']) ??
+          _nonEmpty(json['created_by_name']) ??
+          _nonEmpty(json['encoded_by']),
+      createdAt:
+          _nonEmpty(json['created_at']) ?? _nonEmpty(json['date_encoded']),
       specifications: _parseSpecs(json['specifications']),
+      movementHistory: _parseMovements(json['movement_history']),
       cumulativeRepairCost: _toDouble(json['cumulative_repair_cost']) ?? 0,
       exceedsReplacementThreshold:
           json['exceeds_replacement_threshold'] == true ||
@@ -122,7 +194,9 @@ class Asset {
   final String? name;
   final String? subcategory;
   final String? brand;
+  final String? model;
   final String? serialNumber;
+  final String? condition;
   final String? description;
   final double? price;
   final int? quantity;
@@ -131,10 +205,12 @@ class Asset {
   final String? categoryName;
   final int? roomId;
   final String? roomName;
+  final String? roomCode;
   final int? floorId;
   final String? floorName;
   final int? buildingId;
   final String? buildingName;
+  final String? buildingShortcut;
   final int? supplierId;
   final String? supplierName;
   final String? datePurchased;
@@ -143,7 +219,10 @@ class Asset {
   final String? warrantyEndDate;
   final String? warrantyProvider;
   final String? assetImage;
+  final String? encodedByName;
+  final String? createdAt;
   final List<AssetSpecification> specifications;
+  final List<AssetMovementRecord> movementHistory;
   final double cumulativeRepairCost;
   final bool exceedsReplacementThreshold;
   final String? location;
@@ -170,7 +249,9 @@ class Asset {
       name: name,
       subcategory: subcategory,
       brand: brand,
+      model: model,
       serialNumber: serialNumber,
+      condition: condition,
       description: description,
       price: price,
       quantity: quantity,
@@ -179,10 +260,12 @@ class Asset {
       categoryName: categoryName,
       roomId: roomId,
       roomName: roomName,
+      roomCode: roomCode,
       floorId: floorId,
       floorName: floorName,
       buildingId: buildingId,
       buildingName: buildingName,
+      buildingShortcut: buildingShortcut,
       supplierId: supplierId,
       supplierName: supplierName,
       datePurchased: datePurchased,
@@ -191,7 +274,10 @@ class Asset {
       warrantyEndDate: warrantyEndDate,
       warrantyProvider: warrantyProvider,
       assetImage: assetImage,
+      encodedByName: encodedByName,
+      createdAt: createdAt,
       specifications: specifications,
+      movementHistory: movementHistory,
       cumulativeRepairCost: cumulativeRepairCost,
       exceedsReplacementThreshold: exceedsReplacementThreshold,
       location: location,
@@ -227,7 +313,9 @@ class Asset {
       'name': name,
       'subcategory': subcategory,
       'brand': brand,
+      'model': model,
       'serial_number': serialNumber,
+      'condition': condition,
       'description': description,
       'price': price,
       'quantity': quantity,
@@ -236,10 +324,12 @@ class Asset {
       'category_name': categoryName,
       'room_id': roomId,
       'room_name': roomName,
+      'room_code': roomCode,
       'floor_id': floorId,
       'floor_name': floorName,
       'building_id': buildingId,
       'building_name': buildingName,
+      'building_shortcut': buildingShortcut,
       'supplier_id': supplierId,
       'supplier_name': supplierName,
       'date_purchased': datePurchased,
@@ -248,7 +338,10 @@ class Asset {
       'warranty_end_date': warrantyEndDate,
       'warranty_provider': warrantyProvider,
       'asset_image': assetImage,
+      'encoded_by_name': encodedByName,
+      'created_at': createdAt,
       'specifications': specifications.map((s) => s.toJson()).toList(),
+      'movement_history': movementHistory.map((m) => m.toJson()).toList(),
       'cumulative_repair_cost': cumulativeRepairCost,
       'exceeds_replacement_threshold': exceedsReplacementThreshold,
       'location': location,
@@ -307,6 +400,23 @@ class Asset {
       });
     }
     return List.unmodifiable(result);
+  }
+
+  static List<AssetMovementRecord> _parseMovements(Object? raw) {
+    if (raw is! List) return const [];
+    final records = <AssetMovementRecord>[];
+    for (final item in raw) {
+      if (item is Map<String, dynamic>) {
+        records.add(AssetMovementRecord.fromJson(item));
+      } else if (item is Map) {
+        records.add(
+          AssetMovementRecord.fromJson(
+            item.map((k, v) => MapEntry(k.toString(), v)),
+          ),
+        );
+      }
+    }
+    return List.unmodifiable(records);
   }
 }
 

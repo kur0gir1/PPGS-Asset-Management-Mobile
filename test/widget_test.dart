@@ -48,6 +48,10 @@ Future<
   if (signedInUser != null) {
     await storage.write(ApiClient.tokenStorageKey, 'test-jwt');
     await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    await storage.write(
       ApiClient.userStorageKey,
       jsonEncode(signedInUser.toJson()),
     );
@@ -101,6 +105,19 @@ Future<
     if (request.url.path == '/api/sync/status') {
       return http.Response(
         jsonEncode({'isOnline': true, 'mode': 'online'}),
+        200,
+      );
+    }
+    if (request.url.path == '/api/repair-request/summary') {
+      return http.Response(
+        jsonEncode({
+          'total': 4,
+          'pending_count': 2,
+          'active_count': 1,
+          'completed_count': 1,
+          'condemned_count': 0,
+          'flagged_30_count': 0,
+        }),
         200,
       );
     }
@@ -469,6 +486,114 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Check for updates'), findsOneWidget);
       expect(find.text('Logout'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Teacher Repair Desk hides browsable Asset picker and shows UnifiedTopNavBar',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 3,
+          username: 'teacher1',
+          firstName: 'Maria',
+          lastName: 'Santos',
+          role: 'teacher',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Repair Desk'), findsOneWidget);
+      expect(find.text('Asset (Optional)'), findsNothing);
+      expect(find.text('Quick Asset Code / QR Lookup (Optional)'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Settings displays 7-day session indicator and Office role filters unassigned rooms',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 4,
+          username: 'office_lab',
+          firstName: 'Lab',
+          lastName: 'Office',
+          role: 'office',
+          roomIds: [99],
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      // Room 10 asset from mock API must not appear for Office user scoped to room [99].
+      expect(find.text('Desktop PC'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('No assets available for your account.'),
+        200,
+      );
+      expect(find.text('No assets available for your account.'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Settings'));
+      await _settleWithRealIsolates(tester);
+      expect(find.textContaining('Session valid until'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Home SYSTEM OVERVIEW renders Total Assets & Repair Reports hierarchy',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 1,
+          username: 'admin1',
+          firstName: 'Admin',
+          lastName: 'User',
+          role: 'admin',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('SYSTEM OVERVIEW'), findsOneWidget);
+      expect(find.text('Total Assets'), findsOneWidget);
+      expect(find.text('Repair Reports'), findsOneWidget);
+      expect(find.text('2 pending · 1 active'), findsOneWidget);
+      expect(find.text('INVENTORY STATUS'), findsOneWidget);
+      expect(find.text('ATTENTION & LIFECYCLE'), findsOneWidget);
     } finally {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();

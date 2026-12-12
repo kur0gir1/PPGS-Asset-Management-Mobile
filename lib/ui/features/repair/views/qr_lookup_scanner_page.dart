@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../../core/widgets/unified_top_nav.dart';
 
 /// Single-shot QR scanner used from Repair Request Step 1 to look up an asset.
 class QrLookupScannerPage extends StatefulWidget {
@@ -82,19 +83,22 @@ class _QrLookupScannerPageState extends State<QrLookupScannerPage>
     final semantic = context.semanticColors;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: const Text('Scan Asset QR Code'),
+      appBar: UnifiedTopNavBar(
+        title: 'Scan Asset QR',
+        subtitle: 'Point at asset or room tag',
+        showBackButton: true,
+        showSettings: false,
+        showSyncIndicator: false,
         actions: [
           ValueListenableBuilder<MobileScannerState>(
             valueListenable: _controller,
             builder: (context, state, _) {
               final torchOn = state.torchState == TorchState.on;
-              return IconButton(
+              return TopNavActionButton(
+                icon: torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
                 tooltip: torchOn ? 'Turn flash off' : 'Turn flash on',
+                isActive: torchOn,
                 onPressed: () => _controller.toggleTorch(),
-                icon: Icon(
-                  torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
-                ),
               );
             },
           ),

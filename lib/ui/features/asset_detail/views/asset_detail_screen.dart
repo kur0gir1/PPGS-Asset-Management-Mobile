@@ -6,10 +6,13 @@ import '../../../../core/constants/roles.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/warranty_utils.dart';
+import '../../../../data/models/user_profile.dart';
 import '../../../core/app_scope.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/detail_row.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../core/widgets/unified_top_nav.dart';
+import '../../auth/view_models/auth_view_model.dart';
 import '../view_models/asset_detail_view_model.dart';
 
 class AssetDetailScreen extends StatefulWidget {
@@ -26,25 +29,51 @@ class AssetDetailScreen extends StatefulWidget {
 
 class _AssetDetailScreenState extends State<AssetDetailScreen> {
   AssetDetailViewModel? _vm;
+  AuthViewModel? _authVm;
+  String _boundUserScopeKey = '';
+
+  String _scopeKeyFor(UserProfile? user) {
+    if (user == null) return '';
+    return '${user.id}:${normalizeRole(user.role)}:${user.roomIds.join(',')}';
+  }
+
+  void _onAuthChanged() {
+    final user = _authVm?.user;
+    final nextKey = _scopeKeyFor(user);
+    if (nextKey == _boundUserScopeKey) return;
+    _boundUserScopeKey = nextKey;
+    if (user != null) {
+      _vm?.load(Uri.decodeComponent(widget.assetIdOrCode), user);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final services = AppScope.of(context);
+    if (_authVm != services.authViewModel) {
+      _authVm?.removeListener(_onAuthChanged);
+      _authVm = services.authViewModel;
+      _authVm!.addListener(_onAuthChanged);
+    }
     if (_vm == null) {
-      final services = AppScope.of(context);
       _vm = AssetDetailViewModel(
         assetRepository: services.assetRepository,
         pdfReportService: services.pdfReportService,
       );
       final user = services.authViewModel.user;
+      _boundUserScopeKey = _scopeKeyFor(user);
       if (user != null) {
         _vm!.load(Uri.decodeComponent(widget.assetIdOrCode), user);
       }
+    } else {
+      _onAuthChanged();
     }
   }
 
   @override
   void dispose() {
+    _authVm?.removeListener(_onAuthChanged);
     _vm?.dispose();
     super.dispose();
   }
@@ -84,7 +113,8 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
   }
 
   Future<void> _exportPdf() async {
-    final err = await _vm!.exportPdf();
+    final user = AppScope.of(context).authViewModel.user;
+    final err = await _vm!.exportPdf(user);
     if (!mounted) return;
     if (err != null) {
       AppToast.show(
@@ -102,129 +132,141 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
     final semantic = context.semanticColors;
     final vm = _vm!;
 
-    return Scaffold(
-      backgroundColor: semantic.background,
-      appBar: AppBar(
-        title: const Text('Asset Details'),
-        actions: [
-          ListenableBuilder(
-            listenable: vm,
-            builder: (context, _) {
-              final asset = vm.asset;
-              if (asset == null) return const SizedBox.shrink();
-              final canEdit = user != null &&
-                  canEditAssetStatusForUser(
-                    role: user.role,
-                    assignedRoomIds: user.roomIds,
-                    assetRoomId: asset.roomId,
-                  );
-              return Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Export PDF',
-                    onPressed: vm.isExportingPdf ? null : _exportPdf,
-                    icon: vm.isExportingPdf
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.picture_as_pdf_outlined),
-                  ),
-                  if (canEdit)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 10),
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 38),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
-                        ),
-                        onPressed: () => context
-                            .push('/edit-asset/${asset.id}')
-                            .then((_) => _reload()),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('Edit'),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: vm,
-          builder: (context, _) {
-            if (vm.isLoading) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            final asset = vm.asset;
-            if (asset == null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        size: 52,
-                        color: semantic.warning.foreground,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Asset Not Found',
-                        style: TextStyle(
-                          color: semantic.foreground,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        vm.error ??
-                            'Code "${Uri.decodeComponent(widget.assetIdOrCode)}" was not found in your accessible catalog.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: semantic.mutedInk,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      FilledButton(
-                        onPressed: () => context.pop(),
-                        child: const Text('Go Back'),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }
-
-            final canEdit = user != null &&
-                canEditAssetStatusForUser(
-                  role: user.role,
-                  assignedRoomIds: user.roomIds,
-                  assetRoomId: asset.roomId,
-                );
-            final readOnly = isReadOnlyRole(user?.role);
-            final warranty = evaluateWarranty(
-              warrantyEndDate: asset.warrantyEndDate,
-              warrantyMonths: asset.warrantyMonths,
-              warrantyProvider: asset.warrantyProvider,
-              dateDelivered: asset.dateDelivered,
-              datePurchased: asset.datePurchased,
+    return ListenableBuilder(
+      listenable: vm,
+      builder: (context, _) {
+        final loadedAsset = vm.asset;
+        final canEditHeader = loadedAsset != null &&
+            user != null &&
+            canEditAssetStatusForUser(
+              role: user.role,
+              assignedRoomIds: user.roomIds,
+              assetRoomId: loadedAsset.roomId,
             );
 
-            return ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                // Hero Card
+        return Scaffold(
+          backgroundColor: semantic.background,
+          appBar: UnifiedTopNavBar(
+            title: 'Asset Details',
+            subtitle: loadedAsset?.displayCode,
+            showBackButton: true,
+            showSettings: false,
+            actions: [
+              if (loadedAsset != null)
+                TopNavActionButton(
+                  icon: vm.isExportingPdf
+                      ? Icons.hourglass_top_rounded
+                      : Icons.picture_as_pdf_outlined,
+                  tooltip: 'Export PDF',
+                  onPressed: vm.isExportingPdf ? null : _exportPdf,
+                ),
+              if (canEditHeader)
+                TopNavActionButton(
+                  icon: Icons.edit_outlined,
+                  tooltip: 'Edit Status',
+                  onPressed: () => context
+                      .push('/edit-asset/${loadedAsset.id}')
+                      .then((_) => _reload()),
+                ),
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Builder(
+                  builder: (context) {
+                    if (vm.isLoading) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+
+                    final asset = vm.asset;
+                    if (asset == null) {
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 52,
+                                color: semantic.warning.foreground,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Asset Not Found',
+                                style: TextStyle(
+                                  color: semantic.foreground,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                vm.error ??
+                                    'Code "${Uri.decodeComponent(widget.assetIdOrCode)}" was not found in your accessible catalog.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: semantic.mutedInk,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              FilledButton(
+                                onPressed: () => context.pop(),
+                                child: const Text('Go Back'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+
+                    final canEdit = user != null &&
+                        canEditAssetStatusForUser(
+                          role: user.role,
+                          assignedRoomIds: user.roomIds,
+                          assetRoomId: asset.roomId,
+                        );
+                    final readOnly = isReadOnlyRole(user?.role);
+                    final warranty = evaluateWarranty(
+                      warrantyEndDate: asset.warrantyEndDate,
+                      warrantyMonths: asset.warrantyMonths,
+                      warrantyProvider: asset.warrantyProvider,
+                      dateDelivered: asset.dateDelivered,
+                      datePurchased: asset.datePurchased,
+                    );
+
+                    return ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (asset.assetImage != null &&
+                            asset.assetImage!.trim().isNotEmpty) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: Container(
+                                color: semantic.card,
+                                child: Image.network(
+                                  asset.assetImage!.trim(),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => Center(
+                                    child: Icon(
+                                      Icons.broken_image_outlined,
+                                      size: 40,
+                                      color: semantic.mutedInk,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        // Hero Card
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
@@ -523,6 +565,26 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                   ),
                 ],
 
+                if (asset.movementHistory.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  _SectionCard(
+                    title: 'MOVEMENT HISTORY',
+                    children: [
+                      for (var i = 0; i < asset.movementHistory.length; i++)
+                        DetailRow(
+                          label: [
+                            asset.movementHistory[i].movementType ?? 'Transfer',
+                            if (asset.movementHistory[i].date != null)
+                              asset.movementHistory[i].date!,
+                          ].join(' • '),
+                          value:
+                              '${asset.movementHistory[i].fromLocation ?? '—'} -> ${asset.movementHistory[i].toLocation ?? '—'}',
+                          showDivider: i < asset.movementHistory.length - 1,
+                        ),
+                    ],
+                  ),
+                ],
+
                 if (readOnly) ...[
                   const SizedBox(height: 14),
                   Container(
@@ -556,9 +618,13 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                 const SizedBox(height: 24),
               ],
             );
-          },
-        ),
-      ),
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

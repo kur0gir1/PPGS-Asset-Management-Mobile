@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/constants/roles.dart';
 import '../../../../core/utils/qr_parser.dart';
 import '../../../../data/models/asset.dart';
 import '../../../../data/models/infrastructure.dart';
@@ -17,7 +18,7 @@ class RepairStepInfo {
 const List<RepairStepInfo> repairSteps = [
   RepairStepInfo(
     title: 'Asset & Location',
-    hint: 'Select an asset or describe where the issue is.',
+    hint: 'Scan or enter an asset code, or select a room.',
   ),
   RepairStepInfo(
     title: 'Issue Details',
@@ -45,6 +46,9 @@ class RepairRequestViewModel extends ChangeNotifier {
 
   bool _referenceDataError = false;
   bool get referenceDataError => _referenceDataError;
+
+  bool _isLookingUpAsset = false;
+  bool get isLookingUpAsset => _isLookingUpAsset;
 
   int _currentStep = 0;
   int get currentStep => _currentStep;
@@ -180,58 +184,121 @@ class RepairRequestViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool lookupAsset(String rawInput) {
+  Future<bool> lookupAsset(String rawInput, UserProfile user) async {
     final parsed = parseScannedQrData(rawInput);
-    if (parsed.assetId == null &&
+    if (!parsed.isRoomQr &&
+        parsed.assetId == null &&
         (parsed.assetCode == null || parsed.assetCode!.isEmpty) &&
         parsed.candidateCodes.isEmpty) {
-      _assetLookupError = 'Enter an asset code or paste a QR URL.';
+      _assetLookupError = 'Enter an asset code, room QR, or paste a QR URL.';
       notifyListeners();
       return false;
     }
 
-    Asset? match;
-    if (parsed.assetCode != null && parsed.assetCode!.isNotEmpty) {
-      final target = parsed.assetCode!.trim().toLowerCase();
-      for (final a in _assets) {
-        if ((a.assetCode ?? '').trim().toLowerCase() == target) {
-          match = a;
+    // Handle Room QR URLs directly in Repair Step 1.
+    if (parsed.isRoomQr && parsed.roomId != null) {
+      if (!canSelectRepairRoomForUser(
+        role: user.role,
+        assignedRoomIds: user.roomIds,
+        roomId: parsed.roomId,
+      )) {
+        _assetLookupError =
+            'Access denied. That room is outside your assigned office scope.';
+        notifyListeners();
+        return false;
+      }
+
+      Room? roomMatch;
+      for (final r in _rooms) {
+        if (r.id == parsed.roomId) {
+          roomMatch = r;
           break;
         }
       }
-    }
-    if (match == null && parsed.assetId != null) {
-      for (final a in _assets) {
-        if (a.id == parsed.assetId) {
-          match = a;
-          break;
-        }
+      if (roomMatch != null) {
+        selectRoom(roomMatch);
+        _assetLookupError = '';
+        notifyListeners();
+        return true;
       }
+      selectRoom(
+        Room(
+          id: parsed.roomId!,
+          name: parsed.roomName ?? 'Room #${parsed.roomId}',
+          floorName: parsed.floorName,
+          buildingName: parsed.buildingName,
+        ),
+      );
+      _assetLookupError = '';
+      notifyListeners();
+      return true;
     }
-    if (match == null) {
-      for (final code in parsed.candidateCodes) {
-        final lower = code.trim().toLowerCase();
-        for (final a in _assets) {
-          if ((a.assetCode ?? '').trim().toLowerCase() == lower ||
-              (a.serialNumber ?? '').trim().toLowerCase() == lower ||
-              a.id.toString() == lower) {
-            match = a;
-            break;
-          }
-        }
-        if (match != null) break;
-      }
+
+    Asset? match = _findLocalMatch(parsed);
+    if (match != null) {
+      selectAsset(match);
+      return true;
+    }
+
+    // Remote / redacted single-asset lookup (used by Teacher or when not in local list).
+    _isLookingUpAsset = true;
+    _assetLookupError = '';
+    notifyListeners();
+    try {
+      match = await _repairRepository.lookupAssetForRepair(rawInput, user);
+    } catch (err) {
+      _assetLookupError = err.toString();
+      return false;
+    } finally {
+      _isLookingUpAsset = false;
+      notifyListeners();
     }
 
     if (match == null) {
-      _assetLookupError =
-          'No matching asset found. Check the code or QR URL and try again.';
+      _assetLookupError = isRoomScopedRole(user.role)
+          ? 'Asset not found or outside your assigned room scope.'
+          : 'No matching asset found. Check the code or QR URL and try again.';
       notifyListeners();
       return false;
     }
 
     selectAsset(match);
     return true;
+  }
+
+  Asset? _findLocalMatch(ParsedQrData parsed) {
+    if (parsed.assetCode != null && parsed.assetCode!.isNotEmpty) {
+      final target = parsed.assetCode!.trim().toLowerCase();
+      final targetCompact = _compact(target);
+      for (final a in _assets) {
+        final code = (a.assetCode ?? '').trim().toLowerCase();
+        if (code == target ||
+            (targetCompact.isNotEmpty && _compact(code) == targetCompact)) {
+          return a;
+        }
+      }
+    }
+    if (parsed.assetId != null) {
+      for (final a in _assets) {
+        if (a.id == parsed.assetId) return a;
+      }
+    }
+    for (final code in parsed.candidateCodes) {
+      final lower = code.trim().toLowerCase();
+      final compact = _compact(lower);
+      for (final a in _assets) {
+        final aCode = (a.assetCode ?? '').trim().toLowerCase();
+        final serial = (a.serialNumber ?? '').trim().toLowerCase();
+        if (aCode == lower ||
+            serial == lower ||
+            a.id.toString() == lower ||
+            (compact.isNotEmpty &&
+                (_compact(aCode) == compact || _compact(serial) == compact))) {
+          return a;
+        }
+      }
+    }
+    return null;
   }
 
   bool goToNextStep() {
@@ -336,4 +403,7 @@ class RepairRequestViewModel extends ChangeNotifier {
         .where((s) => s.trim().isNotEmpty)
         .join(' - ');
   }
+
+  static String _compact(String? value) =>
+      (value ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 }

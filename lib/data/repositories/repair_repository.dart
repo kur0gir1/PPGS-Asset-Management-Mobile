@@ -29,14 +29,39 @@ class RepairRepository {
   Future<({List<Asset> assets, List<Room> rooms})> fetchReferenceData(
     UserProfile user,
   ) async {
+    if (!canSubmitRepairRequestRole(user.role)) {
+      return (assets: const <Asset>[], rooms: const <Room>[]);
+    }
+
+    if (!canBrowseRepairAssetPicker(user.role)) {
+      final rooms = await _assetRepository.fetchRooms(user, forRepair: true);
+      return (assets: const <Asset>[], rooms: rooms);
+    }
+
     final results = await Future.wait([
       _assetRepository.fetchAllAssets(user),
-      _assetRepository.fetchRooms(),
+      _assetRepository.fetchRooms(user, forRepair: true),
     ]);
     return (
       assets: results[0] as List<Asset>,
       rooms: results[1] as List<Room>,
     );
+  }
+
+  Future<Asset?> lookupAssetForRepair(String rawInput, UserProfile user) =>
+      _assetRepository.lookupSingleAssetForRepair(rawInput, user);
+
+  Future<RepairReportsSummary> fetchRepairReportsSummary(UserProfile user) async {
+    if (!canAccessInventoryRole(user.role)) return RepairReportsSummary.empty;
+    try {
+      final decoded = await _apiClient.getJson('/repair-request/summary');
+      if (decoded is Map<String, dynamic>) {
+        return RepairReportsSummary.fromJson(decoded);
+      }
+      return RepairReportsSummary.empty;
+    } on ApiException {
+      return RepairReportsSummary.empty;
+    }
   }
 
   /// Sends a validated repair request directly to `POST /api/notification`.
