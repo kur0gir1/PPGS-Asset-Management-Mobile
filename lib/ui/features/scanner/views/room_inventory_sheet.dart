@@ -77,13 +77,15 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
                               ),
                             ),
                             const SizedBox(width: 6),
-                            const Text(
-                              'PHYSICAL PLANT & GENERAL SERVICES',
-                              style: TextStyle(
-                                color: Color(0xFFDBEAFE),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.4,
+                            const Flexible(
+                              child: Text(
+                                'PHYSICAL PLANT & GENERAL SERVICES',
+                                style: TextStyle(
+                                  color: Color(0xFFDBEAFE),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                ),
                               ),
                             ),
                           ],
@@ -142,7 +144,7 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
                               width: boxWidth,
                               label: 'TOTAL ASSETS',
                               value:
-                                  '${summary.totalAssets} ${summary.totalAssets == 1 ? 'Asset' : 'Assets'} (${summary.totalUnits} ${summary.totalUnits == 1 ? 'Unit' : 'Units'})',
+                                  '${summary.totalAssets} ${summary.totalAssets == 1 ? 'Asset' : 'Assets'}',
                               valueColor: const Color(0xFF93C5FD),
                             ),
                             _RoomMetaBox(
@@ -280,8 +282,11 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -423,24 +428,12 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
                             ),
                           ],
                           const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Text(
-                                'Quantity: ${item.quantity ?? 1}',
-                                style: TextStyle(
-                                  color: semantic.mutedInk,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: () => vm.selectAssetFromRoom(item),
-                                  child: const Text('View Full Details'),
-                                ),
-                              ),
-                            ],
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () => vm.selectAssetFromRoom(item),
+                              child: const Text('View Full Details'),
+                            ),
                           ),
                         ],
                       ),
@@ -456,12 +449,15 @@ class _RoomInventorySheetState extends State<RoomInventorySheet> {
             color: semantic.card,
             border: Border(top: BorderSide(color: semantic.divider)),
           ),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: widget.onClose,
-              icon: const Icon(Icons.qr_code_scanner_rounded),
-              label: const Text('Scan Another QR'),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: widget.onClose,
+                icon: const Icon(Icons.qr_code_scanner_rounded),
+                label: const Text('Scan Another QR'),
+              ),
             ),
           ),
         ),

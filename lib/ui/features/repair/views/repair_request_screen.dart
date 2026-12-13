@@ -150,6 +150,7 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
     final vm = _vm!;
     final result = await showModalBottomSheet<_PickerOutcome<Room>>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: context.semanticColors.card,
@@ -177,6 +178,7 @@ class _RepairRequestScreenState extends State<RepairRequestScreen> {
     final vm = _vm!;
     final result = await showModalBottomSheet<_PickerOutcome<Asset>>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: context.semanticColors.card,
@@ -1029,9 +1031,16 @@ class _SearchablePickerSheetState<T> extends State<_SearchablePickerSheet<T>> {
 
     return FractionallySizedBox(
       heightFactor: 0.78,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.viewInsetsOf(context).bottom + 16,
+          ),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -1114,6 +1123,7 @@ class _SearchablePickerSheetState<T> extends State<_SearchablePickerSheet<T>> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

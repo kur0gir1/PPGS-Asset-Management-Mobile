@@ -24,25 +24,45 @@ class AssetMovementRecord {
   });
 
   factory AssetMovementRecord.fromJson(Map<String, dynamic> json) {
+    final fromRoom = Asset._nonEmpty(json['from_room_name']) ??
+        Asset._nonEmpty(json['previous_room_name']) ??
+        Asset._nonEmpty(json['from_room']);
+    final fromBuilding = Asset._nonEmpty(json['from_building_name']) ??
+        Asset._nonEmpty(json['previous_building_name']);
+    final formattedFrom = fromRoom != null
+        ? (fromBuilding != null ? '$fromRoom ($fromBuilding)' : fromRoom)
+        : null;
+
+    final toRoom = Asset._nonEmpty(json['to_room_name']) ??
+        Asset._nonEmpty(json['current_room_name']) ??
+        Asset._nonEmpty(json['to_room']);
+    final toBuilding = Asset._nonEmpty(json['to_building_name']) ??
+        Asset._nonEmpty(json['current_building_name']);
+    final formattedTo = toRoom != null
+        ? (toBuilding != null ? '$toRoom ($toBuilding)' : toRoom)
+        : null;
+
     return AssetMovementRecord(
-      fromLocation: Asset._nonEmpty(json['from_location']) ??
-          Asset._nonEmpty(json['from_room_name']) ??
-          Asset._nonEmpty(json['from_room']),
-      toLocation: Asset._nonEmpty(json['to_location']) ??
-          Asset._nonEmpty(json['to_room_name']) ??
-          Asset._nonEmpty(json['to_room']),
+      fromLocation: Asset._nonEmpty(json['from_location']) ?? formattedFrom,
+      toLocation: Asset._nonEmpty(json['to_location']) ?? formattedTo,
       movementType: Asset._nonEmpty(json['movement_type']) ??
           Asset._nonEmpty(json['action']) ??
+          Asset._nonEmpty(json['action_type']) ??
           Asset._nonEmpty(json['type']),
-      date: Asset._nonEmpty(json['movement_date']) ??
+      date: Asset._nonEmpty(json['moved_at']) ??
+          Asset._nonEmpty(json['history_date']) ??
+          Asset._nonEmpty(json['movement_date']) ??
           Asset._nonEmpty(json['date']) ??
-          Asset._nonEmpty(json['created_at']),
+          Asset._nonEmpty(json['created_at']) ??
+          Asset._nonEmpty(json['timestamp']),
       notes: Asset._nonEmpty(json['notes']) ??
           Asset._nonEmpty(json['remarks']) ??
           Asset._nonEmpty(json['reason']),
-      performedBy: Asset._nonEmpty(json['performed_by_name']) ??
+      performedBy: Asset._nonEmpty(json['moved_by_name']) ??
+          Asset._nonEmpty(json['performed_by_name']) ??
           Asset._nonEmpty(json['performed_by']) ??
-          Asset._nonEmpty(json['user_name']),
+          Asset._nonEmpty(json['user_name']) ??
+          Asset._nonEmpty(json['handled_by']),
     );
   }
 
@@ -175,11 +195,18 @@ class Asset {
       assetImage: _nonEmpty(json['asset_image']),
       encodedByName: _nonEmpty(json['encoded_by_name']) ??
           _nonEmpty(json['created_by_name']) ??
-          _nonEmpty(json['encoded_by']),
-      createdAt:
-          _nonEmpty(json['created_at']) ?? _nonEmpty(json['date_encoded']),
+          _nonEmpty(json['encoded_by']) ??
+          _joinNonEmpty([
+            _nonEmpty(json['encoded_by_first_name']),
+            _nonEmpty(json['encoded_by_last_name']),
+          ]),
+      createdAt: _nonEmpty(json['created_at']) ??
+          _nonEmpty(json['asset_created_at']) ??
+          _nonEmpty(json['details_created_at']) ??
+          _nonEmpty(json['date_encoded']),
       specifications: _parseSpecs(json['specifications']),
-      movementHistory: _parseMovements(json['movement_history']),
+      movementHistory:
+          _parseMovements(json['movement_history'] ?? json['history']),
       cumulativeRepairCost: _toDouble(json['cumulative_repair_cost']) ?? 0,
       exceedsReplacementThreshold:
           json['exceeds_replacement_threshold'] == true ||
@@ -368,6 +395,12 @@ class Asset {
     return s.isEmpty ? null : s;
   }
 
+  static String? _joinNonEmpty(List<String?> parts) {
+    final joined =
+        parts.whereType<String>().where((s) => s.isNotEmpty).join(' ').trim();
+    return joined.isEmpty ? null : joined;
+  }
+
   static List<AssetSpecification> _parseSpecs(Object? raw) {
     final result = <AssetSpecification>[];
     if (raw is List) {
@@ -428,7 +461,6 @@ class RoomInventorySummary {
     required this.floorName,
     required this.assets,
     required this.totalAssets,
-    required this.totalUnits,
     required this.totalValuation,
   });
 
@@ -447,7 +479,6 @@ class RoomInventorySummary {
       floorName: floorName,
       assets: List.unmodifiable(assets),
       totalAssets: totals.totalAssets,
-      totalUnits: totals.totalUnits,
       totalValuation: totals.totalValuation,
     );
   }
@@ -458,7 +489,6 @@ class RoomInventorySummary {
   final String floorName;
   final List<Asset> assets;
   final int totalAssets;
-  final int totalUnits;
   final double totalValuation;
 
   RoomInventorySummary withUpdatedAsset(Asset updated) {
@@ -474,19 +504,16 @@ class RoomInventorySummary {
     );
   }
 
-  static ({int totalAssets, int totalUnits, double totalValuation})
-      recomputeTotals(List<Asset> assets) {
-    var totalUnits = 0;
+  static ({int totalAssets, double totalValuation}) recomputeTotals(
+    List<Asset> assets,
+  ) {
     var totalValuation = 0.0;
     for (final a in assets) {
-      final qty = (a.quantity != null && a.quantity! > 0) ? a.quantity! : 1;
       final price = (a.price != null && a.price!.isFinite) ? a.price! : 0.0;
-      totalUnits += qty;
-      totalValuation += price * qty;
+      totalValuation += price;
     }
     return (
       totalAssets: assets.length,
-      totalUnits: totalUnits,
       totalValuation: totalValuation,
     );
   }

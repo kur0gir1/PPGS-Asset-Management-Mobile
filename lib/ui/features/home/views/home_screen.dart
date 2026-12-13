@@ -583,7 +583,7 @@ class _RecentAssetCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${asset.displayLocation} • Qty: ${asset.quantity ?? 1}',
+                        asset.displayLocation,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -219,9 +220,14 @@ class _ScannerScreenState extends State<ScannerScreen>
     unawaited(_syncCameraState());
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       useSafeArea: true,
+      clipBehavior: Clip.antiAlias,
       backgroundColor: context.semanticColors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (sheetCtx) {
         return FractionallySizedBox(
           heightFactor: 0.95,
@@ -236,6 +242,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                 backgroundColor: semantic.background,
                 appBar: AppBar(
                   automaticallyImplyLeading: false,
+                  centerTitle: false,
                   titleSpacing: 16,
                   title: (foundAsset != null && roomSummary != null)
                       ? InkWell(
@@ -370,7 +377,9 @@ class _ScannerScreenState extends State<ScannerScreen>
 
     final rawCode = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: semantic.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -380,7 +389,11 @@ class _ScannerScreenState extends State<ScannerScreen>
           18,
           18,
           18,
-          MediaQuery.viewInsetsOf(sheetCtx).bottom + 20,
+          math.max(
+                MediaQuery.viewInsetsOf(sheetCtx).bottom,
+                MediaQuery.paddingOf(sheetCtx).bottom,
+              ) +
+              20,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -491,9 +504,11 @@ class _ScannerScreenState extends State<ScannerScreen>
           ListenableBuilder(
             listenable: vm,
             builder: (context, _) {
+              final bottomClearance = MediaQuery.paddingOf(context).bottom +
+                  (widget.initialRoomId == null ? 96.0 : 24.0);
               return Center(
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  padding: EdgeInsets.fromLTRB(24, 16, 24, bottomClearance),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [

@@ -115,6 +115,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final semantic = context.semanticColors;
     final picked = await showModalBottomSheet<String>(
       context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
       backgroundColor: semantic.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -160,7 +162,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final semantic = context.semanticColors;
     final picked = await showModalBottomSheet<int?>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: semantic.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -170,43 +174,46 @@ class _CatalogScreenState extends State<CatalogScreen> {
         maxChildSize: 0.85,
         minChildSize: 0.35,
         expand: false,
-        builder: (_, scrollCtrl) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
-              child: Text(
-                'Filter by Room',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        builder: (_, scrollCtrl) => SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 16, 18, 8),
+                child: Text(
+                  'Filter by Room',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
               ),
-            ),
-            Expanded(
-              child: ListView(
-                controller: scrollCtrl,
-                children: [
-                  ListTile(
-                    title: const Text('All Rooms'),
-                    trailing: vm.selectedRoomId == null
-                        ? Icon(Icons.check_rounded, color: semantic.primary)
-                        : null,
-                    onTap: () => Navigator.of(sheetCtx).pop(-1),
-                  ),
-                  for (final room in vm.rooms)
+              Expanded(
+                child: ListView(
+                  controller: scrollCtrl,
+                  children: [
                     ListTile(
-                      title: Text(room.name),
-                      subtitle: (room.buildingName != null &&
-                              room.buildingName!.trim().isNotEmpty)
-                          ? Text(room.buildingName!)
-                          : null,
-                      trailing: vm.selectedRoomId == room.id
+                      title: const Text('All Rooms'),
+                      trailing: vm.selectedRoomId == null
                           ? Icon(Icons.check_rounded, color: semantic.primary)
                           : null,
-                      onTap: () => Navigator.of(sheetCtx).pop(room.id),
+                      onTap: () => Navigator.of(sheetCtx).pop(-1),
                     ),
-                ],
+                    for (final room in vm.rooms)
+                      ListTile(
+                        title: Text(room.name),
+                        subtitle: (room.buildingName != null &&
+                                room.buildingName!.trim().isNotEmpty)
+                            ? Text(room.buildingName!)
+                            : null,
+                        trailing: vm.selectedRoomId == room.id
+                            ? Icon(Icons.check_rounded, color: semantic.primary)
+                            : null,
+                        onTap: () => Navigator.of(sheetCtx).pop(room.id),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -219,6 +226,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final semantic = context.semanticColors;
     final picked = await showModalBottomSheet<CatalogSort>(
       context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
       backgroundColor: semantic.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -446,7 +455,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: Padding(
-                        padding: const EdgeInsets.all(24),
+                        padding: EdgeInsets.fromLTRB(
+                          24,
+                          24,
+                          24,
+                          MediaQuery.paddingOf(context).bottom + 104,
+                        ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -710,7 +724,7 @@ class _CatalogAssetCard extends StatelessWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '${asset.displayLocation} • Qty: ${asset.quantity ?? 1}',
+                        asset.displayLocation,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

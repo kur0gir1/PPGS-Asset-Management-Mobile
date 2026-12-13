@@ -162,6 +162,14 @@ ParsedQrData parseScannedQrData(String rawData) {
     }
   }
 
+  // 1b. Manual room shorthand: room:12 / room: 12
+  final roomShorthand =
+      RegExp(r'^room\s*:\s*(\d+)$', caseSensitive: false).firstMatch(trimmed);
+  if (roomShorthand != null) {
+    isRoomQr = true;
+    roomId = _tryPositiveInt(roomShorthand.group(1)) ?? roomId;
+  }
+
   // 2. Explicit room path routes (/inventory/room/191, /dashboard/areas/room/191, /rooms/191)
   if (trimmed.contains('/')) {
     final withoutQuery = trimmed.split('?').first.split('#').first;

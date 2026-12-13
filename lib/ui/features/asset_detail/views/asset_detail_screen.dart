@@ -488,10 +488,6 @@ class _AssetDetailScreenState extends State<AssetDetailScreen> {
                       label: 'Supplier',
                       value: asset.supplierName ?? '—',
                     ),
-                    DetailRow(
-                      label: 'Quantity',
-                      value: '${asset.quantity ?? 1}',
-                    ),
                     if (asset.price != null)
                       DetailRow(
                         label: 'Price',

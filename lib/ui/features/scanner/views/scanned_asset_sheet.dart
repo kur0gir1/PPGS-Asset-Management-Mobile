@@ -44,9 +44,12 @@ class ScannedAssetSheet extends StatelessWidget {
       datePurchased: asset.datePurchased,
     );
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+    return Column(
       children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+            children: [
         // Asset Title Card
         Container(
           padding: const EdgeInsets.all(18),
@@ -57,8 +60,11 @@ class ScannedAssetSheet extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -209,7 +215,6 @@ class ScannedAssetSheet extends StatelessWidget {
                 label: 'Serial Number',
                 value: asset.serialNumber ?? '—',
               ),
-              DetailRow(label: 'Quantity', value: '${asset.quantity ?? 1}'),
               DetailRow(
                 label: 'Status',
                 value: getAssetStatusLabel(asset.status),
@@ -302,25 +307,36 @@ class ScannedAssetSheet extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
-
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: viewModel.isExportingPdf ? null : onExportPdf,
-                icon: const Icon(Icons.picture_as_pdf_outlined),
-                label: const Text('Export PDF'),
-              ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          decoration: BoxDecoration(
+            color: semantic.card,
+            border: Border(top: BorderSide(color: semantic.divider)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: viewModel.isExportingPdf ? null : onExportPdf,
+                    icon: const Icon(Icons.picture_as_pdf_outlined),
+                    label: const Text('Export PDF'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: onRescan,
+                    child: const Text('Scan Another QR'),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton(
-                onPressed: onRescan,
-                child: const Text('Scan Another QR'),
-              ),
-            ),
-          ],
+          ),
         ),
       ],
     );

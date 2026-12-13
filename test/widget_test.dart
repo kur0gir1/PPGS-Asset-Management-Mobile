@@ -22,6 +22,9 @@ import 'package:ppgs_asset_management_mobile/data/services/update_service.dart';
 import 'package:ppgs_asset_management_mobile/ui/core/app_scope.dart';
 import 'package:ppgs_asset_management_mobile/ui/core/theme_controller.dart';
 import 'package:ppgs_asset_management_mobile/ui/features/auth/view_models/auth_view_model.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/scanner/view_models/scanner_view_model.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/scanner/views/room_inventory_sheet.dart';
+import 'package:ppgs_asset_management_mobile/ui/features/scanner/views/scanned_asset_sheet.dart';
 import 'package:ppgs_asset_management_mobile/ui/features/scanner/views/scanner_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -80,7 +83,7 @@ Future<
             'room_id': 10,
             'room_name': 'Lab 1',
             'category_name': 'IT Equipment',
-            'quantity': 1,
+            'quantity': 2,
           },
         ]),
         200,
@@ -594,10 +597,212 @@ void main() {
       expect(find.text('2 pending · 1 active'), findsOneWidget);
       expect(find.text('INVENTORY STATUS'), findsOneWidget);
       expect(find.text('ATTENTION & LIFECYCLE'), findsOneWidget);
+      expect(find.textContaining('Qty:'), findsNothing);
+      expect(find.textContaining('Quantity'), findsNothing);
     } finally {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('Catalog hides Qty and opens filter bottom sheet above floating nav bar',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(
+        signedInUser: const UserProfile(
+          id: 1,
+          username: 'admin1',
+          firstName: 'Admin',
+          lastName: 'User',
+          role: 'admin',
+        ),
+      ),
+    ))!;
+    try {
+      await tester.pumpWidget(PpgsAssetApp(services: harness.services));
+      await _settleWithRealIsolates(tester);
+
+      await tester.tap(find.text('Category'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Asset Category'), findsOneWidget);
+      expect(find.textContaining('Qty:'), findsNothing);
+
+      await tester.tap(find.text('Status: All'));
+      await _settleWithRealIsolates(tester);
+
+      expect(find.text('Filter by Status'), findsOneWidget);
+      final retiredOption = find.text('Retired');
+      expect(retiredOption, findsOneWidget);
+      // Verify the modal option is rendered above the floating nav bar (hit-testable).
+      await tester.tap(retiredOption);
+      await _settleWithRealIsolates(tester);
+      expect(find.text('Status: Retired'), findsOneWidget);
+    } finally {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await harness.conn.close();
+        harness.services.syncService.dispose();
+        await harness.db.close();
+      });
+    }
+  });
+
+  testWidgets('RoomInventorySheet and ScannedAssetSheet render no Quantity and show 2 asset cards',
+      (tester) async {
+    await _setMobileViewport(tester);
+    final storage = _InMemoryStorage();
+    await storage.write(ApiClient.tokenStorageKey, 'test-jwt');
+    await storage.write(
+      ApiClient.sessionCreatedAtStorageKey,
+      DateTime.now().toUtc().toIso8601String(),
+    );
+    final offlineDb = (await tester.runAsync(
+      () => OfflineDatabase.open(
+        factory: databaseFactoryFfi,
+        dbPath: inMemoryDatabasePath,
+      ),
+    ))!;
+    final mockClient = MockClient((req) async {
+      if (req.url.path == '/api/asset') {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 9,
+              'asset_code': 'ET-0003',
+              'name': 'Pedestal fan',
+              'status': 'under_maintenance',
+              'room_id': 213,
+              'room_name': 'Atrium',
+              'building_name': 'College Building',
+              'floor_name': '1',
+              'quantity': 2,
+            },
+            {
+              'id': 10,
+              'asset_code': 'ET-0004',
+              'name': 'Pedestal fan',
+              'status': 'in_use',
+              'room_id': 213,
+              'room_name': 'Atrium',
+              'building_name': 'College Building',
+              'floor_name': '1',
+              'quantity': 1,
+            },
+          ]),
+          200,
+        );
+      }
+      if (req.url.path == '/api/room') {
+        return http.Response(
+          jsonEncode([
+            {
+              'id': 213,
+              'room_name': 'Atrium',
+              'building_name': 'College Building',
+              'floor_name': '1',
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response('[]', 200);
+    });
+    final apiClient = ApiClient(
+      config: const AppConfig(
+        apiOrigin: 'https://ppgs-assetory.vercel.app',
+        supabaseUrl: 'https://example.supabase.co',
+        supabasePublishableKey: 'sb_publishable_test',
+      ),
+      storage: storage,
+      httpClient: mockClient,
+    );
+    final repo = AssetRepository(apiClient: apiClient, offlineDb: offlineDb);
+    final vm = ScannerViewModel(
+      assetRepository: repo,
+      pdfReportService: const PdfReportService(),
+    );
+    const adminUser = UserProfile(
+      id: 1,
+      username: 'admin1',
+      firstName: 'Admin',
+      lastName: 'User',
+      role: 'admin',
+    );
+    await tester.runAsync(() => vm.loadRoomById(213, adminUser));
+
+    final harness = (await tester.runAsync(
+      () => _buildTestServices(signedInUser: adminUser),
+    ))!;
+
+    try {
+      await tester.pumpWidget(
+        AppScope(
+          services: harness.services,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: vm,
+                builder: (context, _) => vm.foundAsset != null
+                    ? ScannedAssetSheet(
+                        viewModel: vm,
+                        onSaveStatus: (_, _) async {},
+                        onExportPdf: () {},
+                        onRescan: () {},
+                      )
+                    : RoomInventorySheet(
+                        viewModel: vm,
+                        onSaveStatus: (_, _) async {},
+                        onClose: () {},
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('2 Assets'), findsOneWidget);
+      expect(find.textContaining('Unit'), findsNothing);
+      expect(find.text('ET-0003'), findsOneWidget);
+      expect(find.textContaining('Quantity'), findsNothing);
+
+      // Scroll down to verify the second asset card is also rendered individually.
+      final verticalScrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.text('ET-0004'),
+        200,
+        scrollable: verticalScrollable,
+      );
+      expect(find.text('ET-0004'), findsOneWidget);
+      expect(find.textContaining('Quantity'), findsNothing);
+
+      // Scroll back up to tap View Full Details on the first card.
+      await tester.scrollUntilVisible(
+        find.text('View Full Details').first,
+        -200,
+        scrollable: verticalScrollable,
+      );
+      await tester.tap(find.text('View Full Details').first);
+      await tester.pump();
+
+      expect(find.text('ASSET INFORMATION'), findsOneWidget);
+      expect(find.textContaining('Quantity'), findsNothing);
+      expect(find.text('Export PDF'), findsOneWidget);
+      expect(find.text('Scan Another QR'), findsOneWidget);
+    } finally {
+      vm.dispose();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      await tester.runAsync(() async {
+        await offlineDb.close();
         await harness.conn.close();
         harness.services.syncService.dispose();
         await harness.db.close();

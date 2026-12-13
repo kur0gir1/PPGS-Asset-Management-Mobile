@@ -234,8 +234,7 @@ void main() {
     );
     expect(offlineRoom.roomName, 'PPGS Office');
     expect(offlineRoom.totalAssets, 1);
-    expect(offlineRoom.totalUnits, 2);
-    expect(offlineRoom.totalValuation, 110000);
+    expect(offlineRoom.totalValuation, 55000);
 
     // 3. Perform status edit offline -> queued in SQLite outbox + optimistic cache
     final queuedResult = await assetRepo.updateAssetStatus(
@@ -540,9 +539,57 @@ void main() {
     await offlineDb.close();
   });
 
-  test('PdfReportService builds valid PDF dossier bytes with PHP price and movements',
-      () async {
+  test('Asset.fromJson maps backend encoded_by_first/last, asset_created_at, and movement_history',
+      () {
     final asset = Asset.fromJson({
+      ...sampleAssetJson(),
+      'encoded_by_first_name': 'Jane',
+      'encoded_by_last_name': 'Doe',
+      'asset_created_at': '2026-03-31 10:37:55+00',
+      'movement_history': [
+        {
+          'moved_at': '2026-04-02T09:15:00Z',
+          'action': 'Transfer',
+          'from_room_name': 'Storage Room',
+          'from_building_name': 'Main Building',
+          'to_room_name': 'Atrium',
+          'to_building_name': 'College Building',
+          'moved_by_name': 'PPGS Clerk',
+          'notes': 'Moved for event',
+        },
+      ],
+    });
+
+    expect(asset.encodedByName, 'Jane Doe');
+    expect(asset.createdAt, '2026-03-31 10:37:55+00');
+    expect(asset.movementHistory.length, 1);
+    final move = asset.movementHistory.first;
+    expect(move.date, '2026-04-02T09:15:00Z');
+    expect(move.movementType, 'Transfer');
+    expect(move.fromLocation, 'Storage Room (Main Building)');
+    expect(move.toLocation, 'Atrium (College Building)');
+    expect(move.performedBy, 'PPGS Clerk');
+    expect(move.notes, 'Moved for event');
+  });
+
+  test('PdfReportService builds single-page PDF dossier without movements and multi-row with movements',
+      () async {
+    final singlePageAsset = Asset.fromJson({
+      ...sampleAssetJson(),
+      'model': 'Latitude 5430',
+      'building_shortcut': 'MB',
+      'room_code': 'MB-101',
+    });
+    const service = PdfReportService();
+    final singleBytes = await service.buildAssetPdfBytes(singlePageAsset);
+    expect(singleBytes.length, greaterThan(500));
+    expect(utf8.decode(singleBytes.take(5).toList(), allowMalformed: true), '%PDF-');
+    expect(
+      RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(singleBytes)).length,
+      1,
+    );
+
+    final withHistoryAsset = Asset.fromJson({
       ...sampleAssetJson(),
       'model': 'Latitude 5430',
       'building_shortcut': 'MB',
@@ -558,9 +605,8 @@ void main() {
         },
       ],
     });
-    const service = PdfReportService();
-    final bytes = await service.buildAssetPdfBytes(asset);
-    expect(bytes.length, greaterThan(500));
-    expect(utf8.decode(bytes.take(5).toList(), allowMalformed: true), '%PDF-');
+    final historyBytes = await service.buildAssetPdfBytes(withHistoryAsset);
+    expect(historyBytes.length, greaterThan(500));
+    expect(utf8.decode(historyBytes.take(5).toList(), allowMalformed: true), '%PDF-');
   });
 }

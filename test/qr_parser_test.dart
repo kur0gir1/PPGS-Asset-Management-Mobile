@@ -82,5 +82,15 @@ void main() {
       expect(rawId.isRoomQr, isFalse);
       expect(rawId.candidateCodes, ['77']);
     });
+
+    test('parses manual room:<id> shorthand', () {
+      final lower = parseScannedQrData('room:213');
+      expect(lower.isRoomQr, isTrue);
+      expect(lower.roomId, 213);
+
+      final spaced = parseScannedQrData('ROOM: 12');
+      expect(spaced.isRoomQr, isTrue);
+      expect(spaced.roomId, 12);
+    });
   });
 }

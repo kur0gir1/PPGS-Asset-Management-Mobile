@@ -314,10 +314,13 @@ class ScannerViewModel extends ChangeNotifier {
     _isExportingPdf = true;
     notifyListeners();
     try {
-      final enriched = (asset.specifications.isEmpty &&
-              asset.movementHistory.isEmpty)
-          ? (await _assetRepository.fetchAssetById(asset.id, user)) ?? asset
-          : asset;
+      var enriched = asset;
+      try {
+        final refreshed = await _assetRepository.fetchAssetById(asset.id, user);
+        if (refreshed != null) {
+          enriched = refreshed;
+        }
+      } catch (_) {}
       await _pdfReportService.shareOrPrintAssetPdf(enriched);
       return null;
     } catch (err) {
